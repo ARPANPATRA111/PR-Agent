@@ -1,3 +1,4 @@
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -8,7 +9,25 @@ from pydantic import Field, model_validator
 TELEGRAM_WEBHOOK_SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,256}$")
 
 
+def normalize_database_url(url: str) -> str:
+    """Pin an explicit PostgreSQL driver.
+
+    SQLAlchemy 2.1 resolves a bare ``postgresql://`` URL to psycopg 3, while
+    this image ships psycopg2. Hosting dashboards (Supabase, Render) hand out
+    bare URLs, so the driver is made explicit here instead of relying on the
+    library default.
+    """
+    value = url.strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if value.startswith(prefix):
+            return "postgresql+psycopg2://" + value[len(prefix) :]
+    return value
+
+
 def find_env_file() -> Optional[str]:
+    # Tests must never inherit a developer's real bot token or database URL.
+    if os.environ.get("PR_AGENT_IGNORE_ENV_FILE") == "1":
+        return None
     if Path(".env").exists():
         return ".env"
 
@@ -435,8 +454,8 @@ class Settings(BaseSettings):
         if self.app_env == "test":
             if not self.test_database_url:
                 raise ValueError("TEST_DATABASE_URL is required when APP_ENV=test")
-            return self.test_database_url
-        return self.database_url
+            return normalize_database_url(self.test_database_url)
+        return normalize_database_url(self.database_url)
 
     log_level: str = Field(default="INFO", description="Logging level")
     log_file: str = Field(default="./data/logs/agent.log", description="Log file path")

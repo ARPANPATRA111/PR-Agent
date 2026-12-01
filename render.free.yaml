@@ -62,9 +62,9 @@ services:
       - key: QUOTAS_ENABLED
         value: "true"
       - key: PER_USER_DAILY_AI_LIMIT
-        # Temporary staging headroom for the current acceptance-test cycle.
-        # Restore this to 25 before opening the bot to broader public use.
-        value: "100"
+        # Natural-language requests that need the model. Deterministic fast
+        # paths and slash commands do not consume this allowance.
+        value: "30"
       - key: PER_USER_DAILY_NUTRITION_LIMIT
         value: "100"
       - key: PER_USER_DAILY_SUMMARY_LIMIT

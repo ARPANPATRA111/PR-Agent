@@ -13,7 +13,9 @@ SPEC.loader.exec_module(standby)
 def test_accepts_direct_supabase_postgres(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     value = "postgresql://postgres:secret@db.project.supabase.co:5432/postgres"
-    assert standby.validate_target(value) == value
+    assert standby.validate_target(value) == value.replace(
+        "postgresql://", "postgresql+psycopg2://", 1
+    )
 
 
 def test_accepts_supabase_session_pooler(monkeypatch):
@@ -22,7 +24,9 @@ def test_accepts_supabase_session_pooler(monkeypatch):
         "postgresql://postgres.project:secret@"
         "aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres"
     )
-    assert standby.validate_target(value) == value
+    assert standby.validate_target(value) == value.replace(
+        "postgresql://", "postgresql+psycopg2://", 1
+    )
 
 
 @pytest.mark.parametrize(

@@ -32,7 +32,12 @@ EXPECTED_OWNER_TABLE = "app_users"
 
 
 def normalized_url(value: str) -> str:
-    return value.strip().replace("postgres://", "postgresql://", 1)
+    value = value.strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if value.startswith(prefix):
+            # SQLAlchemy 2.1 defaults bare URLs to psycopg 3; pin psycopg2.
+            return "postgresql+psycopg2://" + value[len(prefix) :]
+    return value
 
 
 def sanitized_target(value: str) -> str:

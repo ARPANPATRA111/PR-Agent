@@ -57,7 +57,7 @@ def test_free_blueprint_contains_only_free_api_and_static_site():
     assert environment["MESSAGE_CLEANUP_ENABLED"] == "true"
     assert environment["MESSAGE_CLEANUP_DELAY_SECONDS"] == "144000"
     assert environment["QUOTAS_ENABLED"] == "true"
-    assert environment["PER_USER_DAILY_AI_LIMIT"] == "100"
+    assert environment["PER_USER_DAILY_AI_LIMIT"] == "30"
     frontend_headers = {item["name"]: item["value"] for item in services[1]["headers"]}
     assert "X-Frame-Options" not in frontend_headers
     assert frontend_headers["X-Permitted-Cross-Domain-Policies"] == "none"

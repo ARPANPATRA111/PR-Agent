@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from assistant import ActorContext, BoundedAssistant
+from config import normalize_database_url
 from domain.schemas import ReminderCreate, WorkLogCreate
 from domain.services import DomainServices
 from durable_worker import DurableDeliveryStore
@@ -29,6 +30,8 @@ from public_models import (
 )
 
 POSTGRES_TEST_URL = os.getenv("POSTGRES_TEST_URL")
+if POSTGRES_TEST_URL:
+    POSTGRES_TEST_URL = normalize_database_url(POSTGRES_TEST_URL)
 pytestmark = pytest.mark.skipif(
     not POSTGRES_TEST_URL,
     reason="POSTGRES_TEST_URL is required for PostgreSQL integration tests",
@@ -129,6 +132,17 @@ def test_00_postgres_legacy_upgrade_preserves_rows():
             "agent_actions",
             "agent_pending_actions",
         } <= set(inspect(connection).get_table_names())
+
+
+def test_01_postgres_application_tables_enable_row_level_security():
+    engine = create_engine(POSTGRES_TEST_URL, pool_pre_ping=True)
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+                SELECT tablename, rowsecurity FROM pg_tables
+                WHERE schemaname = 'public' AND tableowner = current_user
+                """)).all()
+    assert rows
+    assert [name for name, secured in rows if not secured] == []
 
 
 def test_postgres_precision_timezone_constraints_and_indexes():
