@@ -1033,9 +1033,12 @@ def test_the_provider_is_told_when_it_is_the_final_round(assistant_db):
     assistant.answer_clarification(ALICE, first.pending_id, "rupees")
 
     _, context = provider.contexts[-1]
-    assert context["clarification_round"] == 1
-    assert context["final_round"] is False
-    assert context["clarification_question"] == "Which currency?"
+    pending = context["pending"]
+    assert pending["clarification_round"] == 1
+    assert pending["final_round"] is False
+    assert pending["clarification_question"] == "Which currency?"
+    # The answer round also carries resolved dates, not just the question.
+    assert context["time"]["today"]
 
 
 def test_a_successful_answer_still_completes_normally(assistant_db):

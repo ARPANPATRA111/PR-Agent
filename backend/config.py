@@ -264,8 +264,20 @@ class Settings(BaseSettings):
         description="Groq model used for bounded provider calls",
     )
     groq_fallback_model: str = Field(
-        default="qwen/qwen3.6-27b",
-        description="Production fallback used after the primary generation fails",
+        default="qwen/qwen3.8-27b",
+        description="Last-resort model after the primary and secondary fail",
+    )
+    digest_insights_enabled: bool = Field(
+        default=True,
+        description="Append model-written insights to the Sunday digest",
+    )
+    groq_secondary_model: str = Field(
+        default="openai/gpt-oss-20b",
+        description=(
+            "Second model tried when the primary is rate limited or fails. Each "
+            "Groq model has its own per-minute token budget, so a chain of "
+            "models multiplies free-tier capacity."
+        ),
     )
     groq_request_timeout_seconds: float = Field(
         default=30,

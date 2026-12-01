@@ -627,6 +627,37 @@ class DurableDeliveryStore:
                 )
                 .one()
             )
+            category_rows = (
+                session.query(
+                    LedgerEntry.currency,
+                    LedgerEntry.category,
+                    func.sum(LedgerEntry.amount_minor),
+                )
+                .filter(
+                    LedgerEntry.owner_id == owner_id,
+                    LedgerEntry.direction == "expense",
+                    LedgerEntry.transaction_at_utc >= start_utc,
+                    LedgerEntry.transaction_at_utc < end_utc,
+                )
+                .group_by(LedgerEntry.currency, LedgerEntry.category)
+                .order_by(func.sum(LedgerEntry.amount_minor).desc())
+                .limit(5)
+                .all()
+            )
+            previous_rows = (
+                session.query(
+                    LedgerEntry.currency,
+                    func.sum(LedgerEntry.amount_minor),
+                )
+                .filter(
+                    LedgerEntry.owner_id == owner_id,
+                    LedgerEntry.direction == "expense",
+                    LedgerEntry.transaction_at_utc >= start_utc - timedelta(days=7),
+                    LedgerEntry.transaction_at_utc < start_utc,
+                )
+                .group_by(LedgerEntry.currency)
+                .all()
+            )
             money: dict[str, dict[str, int]] = {}
             for currency, direction, total in ledger_rows:
                 money.setdefault(
@@ -646,6 +677,17 @@ class DurableDeliveryStore:
                 "goals_updated": int(goals_updated),
                 "pending_reminders": int(pending_reminders),
                 "money": money,
+                "top_expense_categories": [
+                    {
+                        "currency": currency,
+                        "category": category or "uncategorised",
+                        "expense_minor": int(total or 0),
+                    }
+                    for currency, category, total in category_rows
+                ],
+                "previous_week_expense_minor": {
+                    currency: int(total or 0) for currency, total in previous_rows
+                },
                 "nutrition": {
                     "confirmed_meals": int(nutrition[0] or 0),
                     "calories": str(nutrition[1] or Decimal("0")),

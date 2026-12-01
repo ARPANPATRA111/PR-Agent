@@ -41,9 +41,12 @@ async def main() -> None:
         max_attempts=settings.worker_max_attempts,
         base_backoff_seconds=settings.worker_base_backoff_seconds,
     )
+    from digest_narrator import build_digest_narrator
+
     worker = DurableWorker(
         store,
         TelegramMessageGateway(settings.telegram_bot_token),
+        narrator=build_digest_narrator(),
     )
     cleanup_worker = (
         TelegramCleanupWorker(

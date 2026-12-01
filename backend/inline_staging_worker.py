@@ -149,7 +149,13 @@ def build_inline_staging_loop() -> InlineStagingDeliveryLoop:
         max_attempts=settings.worker_max_attempts,
         base_backoff_seconds=settings.worker_base_backoff_seconds,
     )
-    worker = DurableWorker(store, TelegramMessageGateway(settings.telegram_bot_token))
+    from digest_narrator import build_digest_narrator
+
+    worker = DurableWorker(
+        store,
+        TelegramMessageGateway(settings.telegram_bot_token),
+        narrator=build_digest_narrator(),
+    )
     cleanup_worker = (
         TelegramCleanupWorker(
             TelegramCleanupStore(

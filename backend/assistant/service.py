@@ -15,6 +15,8 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from abuse_controls import GlobalQuotaExceeded, QuotaExceeded, QuotaService
+from assistant.context import build_owner_context, build_time_context
+from fast_paths import guess_category, parse_explicit_note
 from assistant.providers import IntentProvider
 from assistant.schemas import (
     READ_ONLY_ACTIONS,
@@ -75,6 +77,20 @@ from assistant.mutations import MutationMixin  # noqa: E402
 from assistant.references import ReferenceMixin  # noqa: E402
 from assistant.retrieval import RetrievalMixin  # noqa: E402
 from assistant.vault import VaultMixin  # noqa: E402
+from telegram_fast_capture import friendly_time, money  # noqa: E402
+
+# Creates whose only risk is a wrong record, which one Undo tap removes.
+AUTO_SAVE_ACTIONS = (
+    CreateWorkLogAction,
+    CreateNoteAction,
+    CreateLedgerAction,
+    CreateReminderAction,
+)
+
+
+def _clip(value: object, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin):
@@ -93,6 +109,7 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
         daily_summary_limit: int = 30,
         global_daily_ai_limit: int = 0,
         clock: Callable[[], datetime] | None = None,
+        auto_save_confidence: float = 0.9,
     ):
         self.session_factory = session_factory
         self.provider = provider
@@ -106,6 +123,7 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
         # not need one, a public one does.
         self.global_daily_ai_limit = global_daily_ai_limit
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.auto_save_confidence = auto_save_confidence
 
     def handle(
         self,
@@ -163,6 +181,28 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                 idempotency_key,
                 vault_capture,
             )
+        explicit_note = parse_explicit_note(text)
+        if explicit_note is not None:
+            # "Create a note that says ..." is stored verbatim without asking
+            # the model, so instruction-shaped note text can never be split
+            # into extra actions.
+            owner_id, run_id, _ = self._start_run(
+                actor,
+                text,
+                update_id,
+                consume_ai_quota=False,
+            )
+            return self._apply_proposal(
+                owner_id,
+                run_id,
+                AgentProposal(
+                    confidence=1,
+                    action=CreateNoteAction(kind="create_note", body=explicit_note),
+                ),
+                update_id=update_id,
+                idempotency_key=idempotency_key,
+                review_required=review_required,
+            )
         manual_nutrition = self._parse_manual_nutrition(text)
         if manual_nutrition is not None:
             owner_id, run_id, default_timezone = self._start_run(
@@ -211,14 +251,11 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                 "Deterministic slash commands still work.",
                 "rejected",
             )
-        context = {
-            "current_utc": self.clock().isoformat(),
-            "default_timezone": default_timezone,
-            "review_required": review_required,
-        }
+        context = self._model_context(owner_id, default_timezone)
         try:
             raw = self.provider.classify(text, context=context)
             proposal = AgentProposal.model_validate(raw)
+            proposal = self._apply_context_defaults(proposal, default_timezone)
             proposal = self._normalize_contextual_queries(
                 proposal,
                 text,
@@ -245,6 +282,56 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
             update_id=update_id,
             idempotency_key=idempotency_key,
             review_required=review_required,
+        )
+
+    def _owner_timezone(self, owner_id: int) -> str:
+        with self.session_factory() as session:
+            return DomainServices(session).get_schedule_preferences(owner_id)[
+                "timezone"
+            ]
+
+    def _model_context(self, owner_id: int, default_timezone: str) -> dict:
+        """Precomputed dates and a compact owner profile for the model."""
+        now = self.clock()
+        context: dict = {"time": build_time_context(now, default_timezone)}
+        try:
+            with self.session_factory() as session:
+                profile = build_owner_context(
+                    session,
+                    owner_id,
+                    now_utc=now,
+                    timezone_name=default_timezone,
+                )
+        except Exception:
+            # The profile only improves accuracy; never fail a turn over it.
+            profile = {}
+        if profile:
+            context["profile"] = profile
+        return context
+
+    @staticmethod
+    def _apply_context_defaults(
+        proposal: AgentProposal, default_timezone: str
+    ) -> AgentProposal:
+        """Fill fields the model may omit with the owner's own defaults.
+
+        Several actions default their timezone to UTC in the schema; an omitted
+        timezone must mean the user's timezone, not UTC.
+        """
+        rewritten = []
+        for action in proposal.proposed_actions:
+            if (
+                "timezone" in type(action).model_fields
+                and "timezone" not in action.model_fields_set
+                and getattr(action, "timezone", None) in (None, "UTC")
+            ):
+                action = action.model_copy(update={"timezone": default_timezone})
+            rewritten.append(action)
+        return proposal.model_copy(
+            update={
+                "action": rewritten[0] if proposal.action is not None else None,
+                "actions": rewritten if proposal.actions is not None else None,
+            }
         )
 
     def _normalize_contextual_queries(
@@ -502,7 +589,9 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
         # while burning provider calls on every turn.
         if pending.version > self.MAX_CLARIFICATION_ROUNDS:
             return self._abandon_clarification(pending)
-        context = {
+        default_timezone = self._owner_timezone(pending.owner_id)
+        context = self._model_context(pending.owner_id, default_timezone)
+        context["pending"] = {
             "intended_kind": pending.action_type,
             "known_arguments": pending.proposed_arguments,
             "missing_fields": pending.missing_fields,
@@ -531,6 +620,7 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
             proposal = AgentProposal.model_validate(
                 self.provider.classify(answer.strip(), context=context)
             )
+            proposal = self._apply_context_defaults(proposal, default_timezone)
         except ValidationError:
             return AssistantReply(
                 "I did not understand that answer confidently enough. "
@@ -1172,6 +1262,18 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
         read_only = all(isinstance(action, READ_ONLY_ACTIONS) for action in actions)
         uncertain = proposal.confidence < self.min_confidence
 
+        # A single, confidently understood capture is saved straight away and
+        # answered with an Undo button: one tap fewer for the most common voice
+        # notes. Edits, deletions, batches, and anything less certain are still
+        # shown for review first.
+        if (
+            review_required
+            and len(actions) == 1
+            and isinstance(actions[0], AUTO_SAVE_ACTIONS)
+            and proposal.confidence >= self.auto_save_confidence
+        ):
+            review_required = False
+
         if uncertain and not read_only and not review_required:
             arguments = (
                 actions[0].model_dump(mode="json")
@@ -1577,6 +1679,8 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
         idempotency_key: str,
         action,
     ) -> AssistantReply:
+        if isinstance(action, (CreateWorkLogAction, CreateLedgerAction)):
+            owner_timezone = service.get_schedule_preferences(owner_id)["timezone"]
         if isinstance(action, CreateWorkLogAction):
             row = service.create_work_log(
                 owner_id,
@@ -1584,16 +1688,18 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                     original_text=action.text,
                     category=action.category,
                     tags=action.tags,
+                    timezone=owner_timezone,
                     capture_source="telegram_text",
                     idempotency_key=idempotency_key,
                 ),
             )
             return AssistantReply(
-                f"Work log #{row.public_id} saved.",
+                f"📝 Logged: {escape(_clip(action.text, 160))}",
                 "completed",
                 "work_log",
                 row.id,
                 public_id=row.public_id,
+                undoable=True,
             )
         if isinstance(action, CreateNoteAction):
             row = service.create_note(
@@ -1607,11 +1713,12 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                 ),
             )
             return AssistantReply(
-                f"Note #{row.public_id} saved.",
+                f"🗒 Note saved: {escape(_clip(action.title or action.body, 160))}",
                 "completed",
                 "note",
                 row.id,
                 public_id=row.public_id,
+                undoable=True,
             )
         if isinstance(action, CreateLedgerAction):
             row = service.create_ledger_entry(
@@ -1621,18 +1728,24 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                     amount=action.amount,
                     currency=action.currency,
                     description=action.description,
-                    category=action.category,
+                    category=action.category or guess_category(action.description),
+                    timezone=owner_timezone,
                     capture_source="telegram_text",
                     idempotency_key=idempotency_key,
                 ),
             )
+            icon, label = (
+                ("💸", "Expense") if action.direction == "expense" else ("💰", "Income")
+            )
+            category = f" · {escape(row.category)}" if row.category else ""
             return AssistantReply(
-                f"{action.direction.title()} #{row.public_id} saved as "
-                f"{action.amount} {row.currency}.",
+                f"{icon} {label} saved: <b>{money(action.amount, row.currency)}</b> "
+                f"· {escape(_clip(action.description, 80))}{category}",
                 "completed",
                 "ledger_entry",
                 row.id,
                 public_id=row.public_id,
+                undoable=True,
             )
         if isinstance(action, CreateReminderAction):
             row = service.create_reminder(
@@ -1646,11 +1759,20 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                     idempotency_key=idempotency_key,
                 ),
             )
+            local_now = self.clock().astimezone(ZoneInfo(action.timezone))
+            when = friendly_time(
+                action.start_at_local.replace(tzinfo=None),
+                local_now.replace(tzinfo=None),
+            )
+            repeat = {"daily": " · every day", "weekly": " · every week"}.get(
+                action.schedule_type, ""
+            )
             return AssistantReply(
-                f"Reminder #{row.id} scheduled.",
+                f"⏰ Reminder set: <b>{escape(action.title)}</b>\n🗓 {when}{repeat}",
                 "completed",
                 "reminder",
                 row.id,
+                undoable=True,
             )
         if isinstance(action, CreateNutritionAction):
             draft_data = NutritionDraftCreate(
@@ -1741,8 +1863,14 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                     idempotency_key=idempotency_key,
                 ),
             )
+            target = (
+                f" · target {self._display_decimal(action.target_value)}"
+                f"{' ' + escape(action.unit) if action.unit else ''}"
+                if action.target_value is not None
+                else ""
+            )
             return AssistantReply(
-                f"Goal #{row.id} created.",
+                f"🎯 Goal created: <b>{escape(action.title)}</b>{target}",
                 "completed",
                 "goal",
                 row.id,

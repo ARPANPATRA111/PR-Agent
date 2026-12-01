@@ -43,3 +43,5 @@ class AssistantReply:
     # Candidate (record_id, label) pairs the caller should render as choices
     # when a spoken reference matched more than one record.
     options: tuple[tuple[int, str], ...] = ()
+    # True only for a freshly created record that an Undo tap may delete.
+    undoable: bool = False

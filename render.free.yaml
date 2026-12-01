@@ -95,8 +95,12 @@ services:
         sync: false
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
+      # Model chain: primary -> secondary -> fallback. Each Groq model has its
+      # own free-tier token budget, so a rate-limited request moves on at once.
+      - key: GROQ_SECONDARY_MODEL
+        value: openai/gpt-oss-20b
       - key: GROQ_FALLBACK_MODEL
-        value: qwen/qwen3.6-27b
+        value: qwen/qwen3.8-27b
       - key: GROQ_REQUEST_TIMEOUT_SECONDS
         value: "30"
       - key: WHISPER_MODEL

@@ -2,13 +2,12 @@
 
 from abc import ABC, abstractmethod
 from decimal import Decimal, ROUND_HALF_UP
-import json
 import logging
 import re
-from threading import Lock
 from typing import Any
 
-from groq import Groq
+import groq_chat
+from groq_chat import model_chain
 from pydantic import ValidationError
 
 from config import settings
@@ -73,6 +72,7 @@ def get_nutrition_provider(name: str) -> NutritionEstimationProvider:
             settings.groq_model,
             settings.groq_fallback_model,
             pool=pool,
+            secondary_model_name=settings.groq_secondary_model,
         )
     return UnavailableNutritionProvider()
 
@@ -140,28 +140,24 @@ class GroqNutritionProvider(NutritionEstimationProvider):
         model_name: str,
         fallback_model_name: str | None = None,
         pool=None,
+        secondary_model_name: str | None = None,
     ):
         if not api_key and pool is None:
             raise NutritionProviderUnavailable("Groq credential is not configured")
         from groq_keys import GroqKeyPool
 
         self.pool = pool or GroqKeyPool([api_key])
-        self._clients: dict[str, Groq] = {}
-        self._client_lock = Lock()
         self.model_name = model_name
-        self.fallback_model_name = fallback_model_name
+        self.models = model_chain(model_name, secondary_model_name, fallback_model_name)
 
-    def _client(self, api_key: str) -> Groq:
-        with self._client_lock:
-            client = self._clients.get(api_key)
-            if client is None:
-                client = Groq(
-                    api_key=api_key,
-                    timeout=settings.groq_request_timeout_seconds,
-                    max_retries=0,
-                )
-                self._clients[api_key] = client
-            return client
+    def _client(self, api_key: str):
+        return groq_chat._client(api_key)
+
+    def _validate(self, payload: Any) -> NutritionEstimate:
+        payload = normalize_provider_payload(payload)
+        payload["provider_name"] = self.provider_name
+        payload["provider_version"] = self.provider_version
+        return validate_provider_payload(payload)
 
     def estimate(
         self,
@@ -181,50 +177,21 @@ class GroqNutritionProvider(NutritionEstimationProvider):
                 "content": f"{context}\n<food_log>{description}</food_log>",
             },
         ]
-        models = [self.model_name]
-        if self.fallback_model_name and self.fallback_model_name != self.model_name:
-            models.append(self.fallback_model_name)
-        last_error: Exception | None = None
-        for attempt, model_name in enumerate(models, start=1):
-            api_key = self.pool.acquire()
-            try:
-                response = self._client(api_key).chat.completions.create(
-                    model=model_name,
-                    messages=messages,
-                    temperature=0,
-                    max_tokens=2200,
-                    response_format={"type": "json_object"},
-                )
-                content = response.choices[0].message.content
-                payload = json.loads(content or "")
-                payload = normalize_provider_payload(payload)
-                payload["provider_name"] = self.provider_name
-                payload["provider_version"] = self.provider_version
-                estimate = validate_provider_payload(payload)
-                if attempt > 1:
-                    logger.warning(
-                        "Nutrition provider fallback succeeded",
-                        extra={"attempt": attempt, "provider_model": model_name},
-                    )
-                return estimate
-            except Exception as exc:
-                last_error = exc
-                from groq_keys import is_rate_limited
-
-                if is_rate_limited(exc):
-                    self.pool.penalise(api_key)
-                logger.warning(
-                    "Nutrition provider attempt failed",
-                    extra={
-                        "attempt": attempt,
-                        "provider_model": model_name,
-                        "provider_status_code": getattr(exc, "status_code", None),
-                        "provider_error_code": type(exc).__name__[:64],
-                    },
-                )
-        raise NutritionProviderUnavailable(
-            "Nutrition provider attempts failed"
-        ) from last_error
+        try:
+            result = groq_chat.complete_json(
+                messages,
+                pool=self.pool,
+                models=self.models,
+                validate=self._validate,
+                max_tokens=2200,
+                purpose="Nutrition",
+                client_factory=lambda api_key: self._client(api_key),
+            )
+        except groq_chat.ChainExhausted as exc:
+            raise NutritionProviderUnavailable(
+                "Nutrition provider attempts failed"
+            ) from exc
+        return result.value
 
 
 NUMBER_WORDS = {

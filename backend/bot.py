@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict
 
 import httpx
+from html import escape
 
 from assistant import ActorContext, AssistantReply, BoundedAssistant
 from assistant.providers import ProviderUnavailable, get_intent_provider
@@ -22,6 +23,8 @@ from memory import get_memory_manager
 from nutrition.providers import get_nutrition_provider
 from privacy import PrivacyService
 from telegram_commands import DeterministicCommandMixin
+from telegram_fast_capture import FastCaptureMixin, undo_markup
+from fast_paths import canned_reply
 from voice import (
     daily_voice_unit_limit,
     transcribe_telegram_voice,
@@ -182,6 +185,25 @@ class TelegramClient:
             json={"chat_id": chat_id, "message_id": message_id},
         )
 
+    async def edit_message_text(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        *,
+        reply_markup: Optional[dict] = None,
+        parse_mode: str = "HTML",
+    ) -> dict:
+        payload = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "parse_mode": parse_mode,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        return await self._request_with_retry("POST", "editMessageText", json=payload)
+
     async def answer_callback_query(
         self,
         callback_query_id: str,
@@ -255,7 +277,7 @@ class TelegramClient:
         return await self._request_with_retry("GET", "getWebhookInfo")
 
 
-class BotHandler(DeterministicCommandMixin):
+class BotHandler(DeterministicCommandMixin, FastCaptureMixin):
     def __init__(self):
         self.telegram = TelegramClient(settings.telegram_bot_token)
         self.memory = get_memory_manager()
@@ -346,6 +368,8 @@ class BotHandler(DeterministicCommandMixin):
             if settings.public_v2_enabled and settings.invite_only:
                 await asyncio.to_thread(self._require_beta_access, actor_message)
             parts = (callback.data or "").split(":")
+            if await self._handle_undo_callback(callback, actor_message, parts):
+                return
             if (
                 len(parts) == 3
                 and parts[0] == "nutrition"
@@ -777,6 +801,15 @@ class BotHandler(DeterministicCommandMixin):
                     ]
                 ]
             }
+        elif reply.undoable and reply.status == "completed":
+            target = {
+                "ledger_entry": ("le", reply.public_id),
+                "note": ("no", reply.public_id),
+                "work_log": ("wl", reply.public_id),
+                "reminder": ("re", reply.record_id),
+            }.get(reply.record_type or "")
+            if target and target[1] is not None:
+                reply_markup = undo_markup(*target)
         elif reply.status == "disambiguation" and reply.pending_id is not None:
             # One row per candidate keeps the record id in callback data, so
             # the user picks by reading the record instead of quoting a number.
@@ -869,37 +902,14 @@ class BotHandler(DeterministicCommandMixin):
                 message.model_copy(update={"text": "/nutrition"})
             )
             return True
-        currency_tokens = {
-            "₹": "INR",
-            "rs": "INR",
-            "rs.": "INR",
-            "rupee": "INR",
-            "rupees": "INR",
-            "inr": "INR",
-        }
-        ledger = re.fullmatch(
-            r"(?:i\s+)?(?P<verb>spent|paid|earned|received)\s+"
-            r"(?:(?P<prefix>₹|rs\.?|inr)\s*)?"
-            r"(?P<amount>\d+(?:\.\d{1,3})?)\s*"
-            r"(?P<suffix>rupees?|inr)?\s+(?:on|for|from)\s+"
-            r"(?P<description>.+)",
-            lowered,
+        greeting = canned_reply(
+            original,
+            escape(message.from_user.first_name if message.from_user else "there"),
         )
-        if ledger and (ledger.group("prefix") or ledger.group("suffix")):
-            currency_word = ledger.group("prefix") or ledger.group("suffix")
-            currency = currency_tokens.get(currency_word or "", "INR")
-            direction = (
-                "expense" if ledger.group("verb") in {"spent", "paid"} else "income"
-            )
-            rewritten = message.model_copy(
-                update={
-                    "text": (
-                        f"/{direction} {ledger.group('amount')} {currency} "
-                        f"{ledger.group('description')}"
-                    )
-                }
-            )
-            await self._v2_create_ledger_direction(rewritten, direction)
+        if greeting is not None:
+            await self.telegram.send_message(message.chat.get("id"), greeting)
+            return True
+        if await self._fast_capture(message):
             return True
 
         for prefix, command in (

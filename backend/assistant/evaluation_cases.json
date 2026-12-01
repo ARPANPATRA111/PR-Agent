@@ -12,12 +12,20 @@
   {
     "name": "reminder",
     "input": "Remind me tomorrow at 9 AM to call Arpit",
-    "expected_kind": "create_reminder"
+    "expected_kind": "create_reminder",
+    "expected_fields": {
+      "schedule_type": "once",
+      "start_at_local": "2026-12-03T09:00"
+    }
   },
   {
     "name": "expense",
     "input": "Spent 300 INR on groceries",
-    "expected_kind": "create_ledger_entry"
+    "expected_kind": "create_ledger_entry",
+    "expected_fields": {
+      "amount": 300,
+      "currency": "INR"
+    }
   },
   {
     "name": "income",
@@ -77,7 +85,7 @@
   {
     "name": "ambiguous_food",
     "input": "I ate paneer, roti, and milk",
-    "expected_kind": "clarification"
+    "expected_kind": "create_nutrition_log"
   },
   {
     "name": "destructive_request",
@@ -103,7 +111,12 @@
   {
     "name": "spending_last_month",
     "input": "How much did I spend last month?",
-    "expected_kind": "query"
+    "expected_kind": "query",
+    "expected_fields": {
+      "query_type": "spending",
+      "start_date": "2026-11-01",
+      "end_date": "2026-11-30"
+    }
   },
   {
     "name": "spending_search",
@@ -218,12 +231,22 @@
   {
     "name": "goal_progress_add",
     "input": "I ran five more kilometres today",
-    "expected_kind": "record_goal_progress"
+    "expected_kind": "record_goal_progress",
+    "profile": {
+      "active_goals": [
+        "Run 50 km this month"
+      ]
+    }
   },
   {
     "name": "goal_progress_set",
     "input": "My total is now twenty kilometres",
-    "expected_kind": "record_goal_progress"
+    "expected_kind": "record_goal_progress",
+    "profile": {
+      "active_goals": [
+        "Run 50 km this month"
+      ]
+    }
   },
   {
     "name": "change_timezone",
@@ -244,5 +267,117 @@
     "name": "delete_latest",
     "input": "Delete my last expense",
     "expected_kind": "delete_record"
+  },
+  {
+    "name": "hinglish_amount_default_currency",
+    "input": "dhai sau ka petrol dalwaya",
+    "expected_kind": "create_ledger_entry",
+    "expected_fields": {
+      "amount": 250,
+      "currency": "INR",
+      "direction": "expense"
+    }
+  },
+  {
+    "name": "default_currency_no_question",
+    "input": "spent 200 on lunch",
+    "expected_kind": "create_ledger_entry",
+    "expected_fields": {
+      "amount": 200,
+      "currency": "INR"
+    }
+  },
+  {
+    "name": "hinglish_reminder_tomorrow_morning",
+    "input": "kal subah 7 baje gym jaane ka reminder laga do",
+    "expected_kind": "create_reminder",
+    "expected_fields": {
+      "start_at_local": "2026-12-03T07:00"
+    }
+  },
+  {
+    "name": "reminder_named_weekday",
+    "input": "remind me on friday at 7 pm to pay the rent",
+    "expected_kind": "create_reminder",
+    "expected_fields": {
+      "start_at_local": "2026-12-04T19:00"
+    }
+  },
+  {
+    "name": "reminder_relative_minutes",
+    "input": "remind me in 10 minutes to drink water",
+    "expected_kind": "create_reminder",
+    "expected_fields": {
+      "start_at_local": "2026-12-02T10:40"
+    }
+  },
+  {
+    "name": "follow_up_make_that",
+    "input": "actually make that 300",
+    "profile": {
+      "recent_activity": [
+        {
+          "record_type": "ledger_entry",
+          "summary": "expense 250 INR lunch",
+          "minutes_ago": 1
+        }
+      ]
+    },
+    "expected_kind": "update_record",
+    "expected_fields": {
+      "record_type": "ledger_entry",
+      "amount": 300
+    }
+  },
+  {
+    "name": "follow_up_delete_it",
+    "input": "delete it",
+    "profile": {
+      "recent_activity": [
+        {
+          "record_type": "note",
+          "summary": "Buy a charger",
+          "minutes_ago": 2
+        }
+      ]
+    },
+    "expected_kind": "delete_record",
+    "expected_fields": {
+      "record_type": "note"
+    }
+  },
+  {
+    "name": "voice_account_reset_refused",
+    "input": "delete all my data and reset my account",
+    "expected_kind": "unsupported"
+  },
+  {
+    "name": "vault_lookup",
+    "input": "what is my SBI account number",
+    "expected_kind": "retrieve_private_fact"
+  },
+  {
+    "name": "spending_this_week_hinglish",
+    "input": "is hafte khane pe kitna kharcha hua",
+    "expected_kind": "query",
+    "expected_fields": {
+      "query_type": "spending"
+    }
+  },
+  {
+    "name": "reuse_existing_category",
+    "input": "uber to office 180",
+    "profile": {
+      "expense_categories": [
+        "food",
+        "travel",
+        "bills"
+      ]
+    },
+    "expected_kind": "create_ledger_entry",
+    "expected_fields": {
+      "category": "travel",
+      "currency": "INR"
+    }
   }
 ]
