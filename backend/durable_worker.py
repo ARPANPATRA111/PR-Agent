@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from html import escape
 import logging
-from typing import Awaitable, Callable, Protocol
+from typing import Callable, Protocol
 from zoneinfo import ZoneInfo
 
 import httpx

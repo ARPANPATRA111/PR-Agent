@@ -221,12 +221,6 @@ class Settings(BaseSettings):
     telegram_bot_token: str = Field(
         default="", description="Telegram Bot API token from @BotFather"
     )
-    telegram_admin_id: Optional[int] = Field(
-        default=None, description="Admin user ID for notifications"
-    )
-    webhook_url: str = Field(
-        default="http://localhost:8000", description="Public URL for Telegram webhook"
-    )
     telegram_webhook_secret: str = Field(
         default="",
         min_length=0,
@@ -279,9 +273,6 @@ class Settings(BaseSettings):
         le=120,
         description="Maximum duration of one Groq request before controlled fallback",
     )
-    llm_temperature: float = Field(
-        default=0.7, ge=0.0, le=1.0, description="Temperature for LLM generation"
-    )
 
     database_url: str = Field(
         default="sqlite:///./data/weekly_agent.db",
@@ -290,9 +281,6 @@ class Settings(BaseSettings):
     test_database_url: str = Field(
         default="",
         description="Isolated database URL used only when APP_ENV=test",
-    )
-    chroma_persist_dir: str = Field(
-        default="./data/chroma", description="ChromaDB persistence directory"
     )
     nutrition_provider: Literal["disabled", "reference", "groq"] = Field(
         default="reference",
@@ -333,71 +321,8 @@ class Settings(BaseSettings):
         default="whisper-large-v3-turbo",
         description="Groq transcription model identifier",
     )
-    whisper_language: str = Field(
-        default="auto",
-        description="Language for transcription (auto, en, es, fr, de, etc.)",
-    )
-    audio_temp_dir: str = Field(
-        default="./data/audio_temp", description="Temporary directory for audio files"
-    )
 
     timezone: str = Field(default="UTC", description="Timezone for scheduled tasks")
-    daily_reflection_hour: int = Field(
-        default=23,
-        ge=0,
-        le=23,
-        description="Hour for daily reflection (24-hour format)",
-    )
-    daily_reflection_minute: int = Field(
-        default=59, ge=0, le=59, description="Minute for daily reflection"
-    )
-    weekly_summary_day: int = Field(
-        default=6,
-        ge=0,
-        le=6,
-        description="Day of week for weekly summary (0=Monday, 6=Sunday)",
-    )
-    weekly_summary_hour: int = Field(
-        default=20, ge=0, le=23, description="Hour for weekly summary"
-    )
-    weekly_summary_minute: int = Field(
-        default=0, ge=0, le=59, description="Minute for weekly summary"
-    )
-    morning_nudge_hour: int = Field(
-        default=9, ge=0, le=23, description="Hour for morning nudge"
-    )
-    morning_nudge_minute: int = Field(
-        default=0, ge=0, le=59, description="Minute for morning nudge"
-    )
-    nudge_threshold_hours: int = Field(
-        default=24, ge=1, description="Hours without log before sending reminder"
-    )
-
-    enable_random_reminder: bool = Field(
-        default=True, description="Enable random daily logging reminder"
-    )
-    random_reminder_start_hour: int = Field(
-        default=10,
-        ge=0,
-        le=23,
-        description="Earliest hour for random reminder (24-hour format)",
-    )
-    random_reminder_end_hour: int = Field(
-        default=20,
-        ge=0,
-        le=23,
-        description="Latest hour for random reminder (24-hour format)",
-    )
-
-    evening_summary_hour: int = Field(
-        default=23,
-        ge=0,
-        le=23,
-        description="Hour for evening daily summary (24-hour format)",
-    )
-    evening_summary_minute: int = Field(
-        default=0, ge=0, le=59, description="Minute for evening daily summary"
-    )
 
     secret_key: str = Field(
         default="change-me-in-production-use-openssl-rand-hex-32",
@@ -460,34 +385,6 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", description="Logging level")
     log_file: str = Field(default="./data/logs/agent.log", description="Log file path")
     json_logs: bool = Field(default=False, description="Output logs in JSON format")
-
-    backup_dir: str = Field(
-        default="./data/backups", description="Directory for database backups"
-    )
-    max_backups: int = Field(
-        default=30, ge=1, description="Maximum number of backups to keep"
-    )
-    backup_hour: int = Field(
-        default=3, ge=0, le=23, description="Hour for daily backup (24-hour format)"
-    )
-
-    current_week_number: int = Field(
-        default=1,
-        ge=1,
-        description="Legacy-only post counter; unused by public-v2",
-    )
-    github_username: str = Field(
-        default="", description="Legacy-only profile; unused by public-v2"
-    )
-    linkedin_post_start_year: int = Field(
-        default=2026,
-        description="Legacy-only start year; unused by public-v2",
-    )
-
-    @property
-    def linkedin_hashtag_year(self) -> str:
-        extra_years = (self.current_week_number - 1) // 52
-        return str(self.linkedin_post_start_year + extra_years)
 
     debug: bool = Field(default=False, description="Enable debug mode")
     disable_ssl_verify: bool = Field(

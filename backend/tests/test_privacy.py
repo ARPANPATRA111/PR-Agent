@@ -13,7 +13,7 @@ from domain.services import DomainServices
 from durable_worker import DeliveryFailure
 from bot import TelegramClient
 import bot as bot_module
-from memory import (
+from legacy_schema import (
     Base as LegacyBase,
     RawEntryDB,
     SearchableEntryDB,

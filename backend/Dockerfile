@@ -65,7 +65,7 @@ RUN rm -rf \
 COPY --chown=appuser:appgroup . .
 
 # Create data directories
-RUN mkdir -p /app/data/audio_temp /app/data/chroma /app/data/logs /app/data/backups \
+RUN mkdir -p /app/data \
     && chown -R appuser:appgroup /app/data
 
 # Switch to non-root user

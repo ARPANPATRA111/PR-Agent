@@ -60,7 +60,6 @@ services:
       - python -m alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000
     volumes:
       - backend_data:/app/data
-      - ./prompts:/app/prompts:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/ready"]

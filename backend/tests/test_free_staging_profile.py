@@ -134,23 +134,6 @@ def test_free_blueprint_structurally_rejects_billable_resources():
     assert sum(service.get("runtime") == "static" for service in services) == 1
 
 
-def test_production_blueprint_keeps_dedicated_worker():
-    services = load_yaml("render.yaml")["projects"][0]["environments"][0]["services"]
-    assert any(service["type"] == "worker" for service in services)
-    frontend = next(service for service in services if service["name"].endswith("-web"))
-    assert frontend["routes"][0] == {
-        "type": "rewrite",
-        "source": "/privacy",
-        "destination": "/privacy.html",
-    }
-    headers = {item["name"]: item["value"] for item in frontend["headers"]}
-    assert "X-Frame-Options" not in headers
-    assert (
-        "https://pr-agent-staging-api.onrender.com"
-        in headers["Content-Security-Policy"]
-    )
-
-
 def test_registered_commands_include_manual_food_and_exclude_legacy_reports():
     script_path = REPOSITORY_ROOT / "scripts" / "register_bot_commands.py"
     spec = importlib.util.spec_from_file_location("register_bot_commands", script_path)

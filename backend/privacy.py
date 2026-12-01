@@ -13,24 +13,10 @@ import secrets
 from typing import Any
 import zipfile
 
-from sqlalchemy import delete as sql_delete, inspect, or_
+from sqlalchemy import MetaData, delete as sql_delete, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from domain.errors import RecordNotFound
-from memory import (
-    DailySummaryDB,
-    GoalDB,
-    LinkedInPostDB,
-    NudgeLogDB,
-    PostedReportDB,
-    RawEntryDB,
-    ReportFeedbackDB,
-    SearchableEntryDB,
-    SearchablePostDB,
-    StructuredEntryDB,
-    UserDB,
-    WeeklySummaryDB,
-)
 from public_models import (
     AccountDeletionAudit,
     AccountExportRequest,
@@ -55,6 +41,19 @@ from public_models import (
 )
 
 UTC = timezone.utc
+
+# Legacy v1 tables keyed directly by telegram_id, children before parents.
+LEGACY_OWNER_TABLES = (
+    "searchable_entries",
+    "searchable_posts",
+    "linkedin_posts",
+    "posted_reports",
+    "weekly_summaries",
+    "daily_summaries",
+    "goals",
+    "nudge_logs",
+    "raw_entries",
+)
 
 
 def _json_value(value: Any) -> Any:
@@ -481,81 +480,64 @@ class PrivacyService:
         return True
 
     def _delete_legacy_data(self, telegram_id: int) -> int:
-        tables = set(inspect(self.session.connection()).get_table_names())
+        """Purge any surviving legacy v1 rows for this owner.
 
-        def owned_ids(model) -> list[int]:
-            if model.__tablename__ not in tables:
-                return []
-            return [
-                row[0]
-                for row in self.session.query(model.id)
-                .filter(model.telegram_id == telegram_id)
-                .all()
-            ]
+        Legacy tables are not mapped any more; empty ones were dropped by
+        migration. Any that still exist are reflected and cleaned by owner.
+        """
+        connection = self.session.connection()
+        existing = set(inspect(connection).get_table_names())
+        names = [
+            name
+            for name in (
+                "report_feedback",
+                "structured_entries",
+                *LEGACY_OWNER_TABLES,
+                "users",
+            )
+            if name in existing
+        ]
+        if not names:
+            return 0
+        metadata = MetaData()
+        metadata.reflect(bind=connection, only=names)
+        tables = metadata.tables
 
-        raw_ids = owned_ids(RawEntryDB)
-        daily_ids = owned_ids(DailySummaryDB)
-        weekly_ids = owned_ids(WeeklySummaryDB)
-        post_ids = owned_ids(LinkedInPostDB)
+        def owned_ids(name: str):
+            table = tables.get(name)
+            if table is None:
+                return None
+            return select(table.c.id).where(table.c.telegram_id == telegram_id)
+
         removed = 0
-        feedback_filters = []
-        if daily_ids:
-            feedback_filters.append(
-                (ReportFeedbackDB.report_type == "daily")
-                & ReportFeedbackDB.report_id.in_(daily_ids)
-            )
-        if weekly_ids:
-            feedback_filters.append(
-                (ReportFeedbackDB.report_type == "weekly")
-                & ReportFeedbackDB.report_id.in_(weekly_ids)
-            )
-        if post_ids:
-            feedback_filters.append(
-                (ReportFeedbackDB.report_type == "linkedin")
-                & ReportFeedbackDB.report_id.in_(post_ids)
-            )
-        if feedback_filters and ReportFeedbackDB.__tablename__ in tables:
-            removed += (
-                self.session.query(ReportFeedbackDB)
-                .filter(or_(*feedback_filters))
-                .delete(synchronize_session=False)
-            )
-        if raw_ids and StructuredEntryDB.__tablename__ in tables:
-            removed += (
-                self.session.query(StructuredEntryDB)
-                .filter(StructuredEntryDB.raw_entry_id.in_(raw_ids))
-                .delete(synchronize_session=False)
-            )
-        for model in (SearchableEntryDB, SearchablePostDB):
-            if model.__tablename__ not in tables:
+        feedback = tables.get("report_feedback")
+        if feedback is not None:
+            filters = [
+                (feedback.c.report_type == report_type) & feedback.c.report_id.in_(ids)
+                for report_type, ids in (
+                    ("daily", owned_ids("daily_summaries")),
+                    ("weekly", owned_ids("weekly_summaries")),
+                    ("linkedin", owned_ids("linkedin_posts")),
+                )
+                if ids is not None
+            ]
+            if filters:
+                removed += self.session.execute(
+                    sql_delete(feedback).where(or_(*filters))
+                ).rowcount
+        structured = tables.get("structured_entries")
+        raw_ids = owned_ids("raw_entries")
+        if structured is not None and raw_ids is not None:
+            removed += self.session.execute(
+                sql_delete(structured).where(structured.c.raw_entry_id.in_(raw_ids))
+            ).rowcount
+        for name in (*LEGACY_OWNER_TABLES, "users"):
+            table = tables.get(name)
+            if table is None:
                 continue
-            removed += (
-                self.session.query(model)
-                .filter(model.telegram_id == telegram_id)
-                .delete(synchronize_session=False)
-            )
-        for model in (
-            LinkedInPostDB,
-            PostedReportDB,
-            WeeklySummaryDB,
-            DailySummaryDB,
-            GoalDB,
-            NudgeLogDB,
-            RawEntryDB,
-        ):
-            if model.__tablename__ not in tables:
-                continue
-            removed += (
-                self.session.query(model)
-                .filter(model.telegram_id == telegram_id)
-                .delete(synchronize_session=False)
-            )
-        if UserDB.__tablename__ in tables:
-            removed += (
-                self.session.query(UserDB)
-                .filter(UserDB.telegram_id == telegram_id)
-                .delete(synchronize_session=False)
-            )
+            removed += self.session.execute(
+                sql_delete(table).where(table.c.telegram_id == telegram_id)
+            ).rowcount
         return removed
 
 

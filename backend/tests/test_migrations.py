@@ -123,12 +123,13 @@ def test_representative_legacy_upgrade_preserves_rows_and_downgrade(tmp_path):
     run_alembic(database_url, "upgrade", "head")
     with engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM users")).scalar_one() == 1
-        assert "raw_entries" in inspect(connection).get_table_names()
+        # Empty legacy tables are dropped; ones still holding rows are kept so
+        # no historical data is lost without an explicit account deletion.
+        assert "raw_entries" not in inspect(connection).get_table_names()
 
     run_alembic(database_url, "downgrade", "base")
     remaining = set(inspect(engine).get_table_names())
     assert "users" in remaining
-    assert "raw_entries" in remaining
     assert not PUBLIC_TABLES & remaining
 
 

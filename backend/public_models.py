@@ -949,6 +949,17 @@ class ProcessedTelegramUpdate(PublicBase):
     completed_at = Column(DateTime(timezone=True), nullable=True)
     retry_count = Column(Integer, nullable=False, server_default="0")
     error_category = Column(String(64), nullable=True)
+    # Raw update held only while processing is in flight, so an interrupted
+    # turn can be replayed. Cleared on completion or permanent failure.
+    payload = Column(JSON, nullable=True)
+
+    __table_args__ = (
+        Index(
+            "ix_telegram_update_receipts_status_received_at",
+            "status",
+            "received_at",
+        ),
+    )
 
 
 class RateLimitBucket(PublicBase):

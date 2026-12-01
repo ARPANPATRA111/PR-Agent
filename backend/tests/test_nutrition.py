@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 import json
 from types import SimpleNamespace
@@ -26,7 +26,7 @@ from nutrition.providers import (
     ReferenceNutritionProvider,
     validate_provider_payload,
 )
-from public_models import NutritionItem, NutritionLog, PublicBase
+from public_models import PublicBase
 
 
 @pytest.fixture()

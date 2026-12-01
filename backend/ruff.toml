@@ -1,0 +1,12 @@
+line-length = 88
+target-version = "py312"
+extend-exclude = ["migrations/versions"]
+
+[lint]
+# Pyflakes (unused/undefined names), syntax errors, and import hygiene.
+select = ["F", "E9", "B006", "B008"]
+# FastAPI's Depends()/Query() defaults are idiomatic, not a bug.
+ignore = ["B008"]
+
+[lint.per-file-ignores]
+"tests/*" = ["F811"]

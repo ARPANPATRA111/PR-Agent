@@ -14,11 +14,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from auth import create_session, validate_telegram_init_data
+from auth import validate_telegram_init_data
 from abuse_controls import InviteService
 from config import settings
 from memory import MemoryManager
-from models import LinkedInPost, PostTone
 from public_models import (
     ProcessedTelegramUpdate,
     PublicBase,
@@ -68,7 +67,6 @@ def secure_app(tmp_path, monkeypatch):
     monkeypatch.setattr(
         settings, "database_url", f"sqlite:///{tmp_path / 'security.db'}"
     )
-    monkeypatch.setattr(settings, "audio_temp_dir", str(tmp_path / "audio"))
     monkeypatch.setattr(settings, "telegram_bot_token", TEST_BOT_TOKEN)
     monkeypatch.setattr(settings, "telegram_integration_enabled", True)
     monkeypatch.setattr(settings, "telegram_webhook_secret", TEST_WEBHOOK_SECRET)
@@ -79,6 +77,9 @@ def secure_app(tmp_path, monkeypatch):
     memory = MemoryManager()
     PublicBase.metadata.create_all(memory.engine)
     import main
+    import memory as memory_module
+
+    monkeypatch.setattr(memory_module, "memory_manager", memory)
 
     bot_handler = Mock()
     bot_handler.handle_update = AsyncMock()
@@ -87,12 +88,20 @@ def secure_app(tmp_path, monkeypatch):
     return main.app, memory, bot_handler
 
 
-def bearer_headers(
-    memory: MemoryManager, telegram_id: int, name: str
-) -> dict[str, str]:
-    user = memory.get_or_create_user(telegram_id, name)
-    token, _ = create_session(user.id, telegram_id, name.lower())
-    return {"Authorization": f"Bearer {token}"}
+def login(app, telegram_id: int, name: str = "Test") -> tuple[TestClient, dict]:
+    """Sign in through the real Mini App flow; returns a cookie client too."""
+    client = TestClient(app)
+    response = client.post(
+        "/api/auth/telegram",
+        json={"init_data": signed_init_data(telegram_id, first_name=name)},
+    )
+    assert response.status_code == 200, response.text
+    return client, response.json()
+
+
+def bearer_headers(app, telegram_id: int, name: str) -> dict[str, str]:
+    _, body = login(app, telegram_id, name)
+    return {"Authorization": f"Bearer {body['access_token']}"}
 
 
 def test_public_readiness_is_minimal_and_not_cacheable(secure_app):
@@ -129,7 +138,7 @@ def test_telegram_init_data_rejects_tampering(monkeypatch, mutation):
 
 def test_private_api_rejects_missing_auth(secure_app):
     app, _, _ = secure_app
-    response = TestClient(app).get("/api/settings")
+    response = TestClient(app).get("/api/v2/notes")
     assert response.status_code == 401
 
 
@@ -279,66 +288,56 @@ def test_logout_revokes_persisted_session(secure_app, monkeypatch):
 
 
 def test_server_identity_overrides_arbitrary_telegram_id(secure_app):
-    app, memory, _ = secure_app
-    memory.get_or_create_user(202, "Other")
-    memory.update_user_preferences(202, {"display_name": "Other account"})
-    headers = bearer_headers(memory, 101, "Alice")
-    memory.update_user_preferences(101, {"display_name": "Alice account"})
-
-    response = TestClient(app).get(
-        "/api/settings?telegram_id=202",
-        headers=headers,
-    )
-    assert response.status_code == 200
-    assert response.json()["display_name"] == "Alice account"
-
-
-def test_tenant_cannot_read_edit_or_delete_another_users_post(secure_app):
-    app, memory, _ = secure_app
-    memory.get_or_create_user(202, "Bob")
-    post_id = memory.save_linkedin_post(
-        LinkedInPost(
-            telegram_id=202,
-            tone=PostTone.PROFESSIONAL,
-            content="Bob's private note",
-        )
-    )
-    alice_headers = bearer_headers(memory, 101, "Alice")
+    app, _, _ = secure_app
+    bob = bearer_headers(app, 202, "Bob")
     client = TestClient(app)
+    created = client.post("/api/v2/notes", headers=bob, json={"body": "Bob only"})
+    assert created.status_code == 201
+    alice = bearer_headers(app, 101, "Alice")
 
-    assert client.get(f"/api/posts/{post_id}", headers=alice_headers).status_code == 404
+    for query in ("?telegram_id=202", "?owner_id=2", ""):
+        response = client.get(f"/api/v2/notes{query}", headers=alice)
+        assert response.status_code == 200
+        assert response.json() == []
+
+
+def test_tenant_cannot_read_edit_or_delete_another_users_note(secure_app):
+    app, _, _ = secure_app
+    client = TestClient(app)
+    bob = bearer_headers(app, 202, "Bob")
+    note_id = client.post(
+        "/api/v2/notes", headers=bob, json={"body": "Bob's private note"}
+    ).json()["id"]
+    alice = bearer_headers(app, 101, "Alice")
+
+    assert client.get(f"/api/v2/notes/{note_id}", headers=alice).status_code == 404
     assert (
-        client.put(
-            f"/api/posts/{post_id}",
-            headers=alice_headers,
-            json={"content": "tampered"},
+        client.patch(
+            f"/api/v2/notes/{note_id}",
+            headers=alice,
+            json={"body": "tampered", "version": 1},
         ).status_code
         == 404
     )
-    assert (
-        client.delete(f"/api/posts/{post_id}", headers=alice_headers).status_code == 404
-    )
-    assert memory.get_post(post_id, 202).content == "Bob's private note"
+    assert client.delete(f"/api/v2/notes/{note_id}", headers=alice).status_code == 404
+    kept = client.get(f"/api/v2/notes/{note_id}", headers=bob)
+    assert kept.status_code == 200
+    assert kept.json()["body"] == "Bob's private note"
 
 
 def test_cookie_mutation_requires_csrf(secure_app):
-    app, memory, _ = secure_app
-    user = memory.get_or_create_user(101, "Alice")
-    token, csrf = create_session(user.id, 101, "alice")
-    client = TestClient(app)
-    client.cookies.set(settings.session_cookie_name, token)
+    app, _, _ = secure_app
+    client, body = login(app, 101, "Alice")
+    assert settings.session_cookie_name in client.cookies
 
-    rejected = client.put(
-        "/api/settings",
-        json={"display_name": "Changed"},
-    )
-    accepted = client.put(
-        "/api/settings",
-        headers={"X-CSRF-Token": csrf},
-        json={"display_name": "Changed"},
+    rejected = client.post("/api/v2/notes", json={"body": "Changed"})
+    accepted = client.post(
+        "/api/v2/notes",
+        headers={"X-CSRF-Token": body["csrf_token"]},
+        json={"body": "Changed"},
     )
     assert rejected.status_code == 403
-    assert accepted.status_code == 200
+    assert accepted.status_code == 201
 
 
 def test_webhook_secret_and_duplicate_update(secure_app):
@@ -458,9 +457,9 @@ def test_processed_webhook_queues_identifier_only_cleanup(
 
 
 def test_public_control_routes_are_absent(secure_app):
-    app, memory, _ = secure_app
+    app, _, _ = secure_app
     client = TestClient(app)
-    headers = bearer_headers(memory, 101, "Alice")
+    headers = bearer_headers(app, 101, "Alice")
     for method, path in [
         ("post", "/webhook/set"),
         ("get", "/webhook/info"),
@@ -476,9 +475,9 @@ def test_public_v2_retires_legacy_reports_and_unbounded_agent(
     secure_app,
     monkeypatch,
 ):
-    app, memory, _ = secure_app
+    app, _, _ = secure_app
     monkeypatch.setattr(settings, "public_v2_enabled", True)
-    headers = bearer_headers(memory, 101, "Alice")
+    headers = bearer_headers(app, 101, "Alice")
     client = TestClient(app)
     for method, path in [
         ("get", "/api/posts"),
@@ -488,5 +487,7 @@ def test_public_v2_retires_legacy_reports_and_unbounded_agent(
         ("get", "/api/agent/analyze"),
         ("get", "/api/agent/insight"),
         ("get", "/api/search"),
+        ("get", "/api/settings"),
+        ("get", "/api/auth/me"),
     ]:
         assert client.request(method, path, headers=headers).status_code == 404

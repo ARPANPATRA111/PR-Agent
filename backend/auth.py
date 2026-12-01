@@ -10,7 +10,6 @@ from urllib.parse import parse_qsl
 import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from passlib.context import CryptContext
 from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
@@ -21,7 +20,6 @@ ALGORITHM = "HS256"
 SESSION_TOKEN_TYPE = "session"
 SAFE_HTTP_METHODS = {"GET", "HEAD", "OPTIONS"}
 
-pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 security = HTTPBearer(auto_error=False)
 
 
@@ -57,14 +55,6 @@ class TelegramMiniAppAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     init_data: str = Field(min_length=1, max_length=8192)
     invite_code: Optional[str] = Field(default=None, min_length=16, max_length=128)
-
-
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password, hashed_password)
-
-
-def get_password_hash(password: str) -> str:
-    return pwd_context.hash(password)
 
 
 def _signing_secret() -> str:

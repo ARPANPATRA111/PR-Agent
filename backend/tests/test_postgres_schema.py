@@ -124,9 +124,11 @@ def test_00_postgres_legacy_upgrade_preserves_rows():
             ).scalar_one()
             == 1
         )
+        tables = set(inspect(connection).get_table_names())
+        # Empty legacy tables are dropped; populated ones are preserved.
+        assert "raw_entries" not in tables
         assert {
             "users",
-            "raw_entries",
             "app_users",
             "agent_runs",
             "agent_actions",

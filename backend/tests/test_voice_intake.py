@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from models import TelegramMessage
-from utils import (
+from voice import (
     VOICE_QUOTA_UNIT_SECONDS,
     daily_voice_unit_limit,
     voice_quota_units,

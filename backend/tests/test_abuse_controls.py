@@ -18,7 +18,7 @@ from domain.errors import DomainError
 from domain.schemas import NoteCreate
 from domain.services import DomainServices
 from public_models import PublicBase, RateLimitBucket
-from utils import transcribe_telegram_voice, validate_voice_metadata
+from voice import transcribe_telegram_voice, validate_voice_metadata
 
 UTC = timezone.utc
 
@@ -124,39 +124,38 @@ def test_voice_metadata_limits(monkeypatch):
 
 
 def test_groq_upload_descriptor_normalizes_telegram_oga():
-    import utils
+    import voice
 
-    assert utils.groq_audio_upload_descriptor("/tmp/telegram-voice.oga") == (
+    assert voice.groq_audio_upload_descriptor("telegram-voice.oga") == (
         "voice.ogg",
         "audio/ogg",
     )
-    assert utils.groq_audio_upload_descriptor("/tmp/telegram-voice.opus") == (
+    assert voice.groq_audio_upload_descriptor("telegram-voice.opus") == (
         "voice.opus",
         "audio/opus",
     )
 
 
 @pytest.mark.asyncio
-async def test_voice_temp_file_is_deleted_after_provider_failure(
-    tmp_path,
-    monkeypatch,
-):
-    import utils
+async def test_voice_audio_is_never_written_to_disk(tmp_path, monkeypatch):
+    import voice
 
-    monkeypatch.setattr(settings, "audio_temp_dir", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    seen = {}
 
     async def fake_download(file_id, bot_token):
         del file_id, bot_token
-        return ".ogg", b"bounded-audio"
+        return ".oga", b"bounded-audio"
 
-    async def fail_transcription(path):
-        assert path
+    async def fail_transcription(audio_bytes, suffix):
+        seen["args"] = (audio_bytes, suffix)
         raise RuntimeError("provider failed")
 
-    monkeypatch.setattr(utils, "download_telegram_audio", fake_download)
-    monkeypatch.setattr(utils, "transcribe_audio_groq", fail_transcription)
+    monkeypatch.setattr(voice, "download_telegram_audio", fake_download)
+    monkeypatch.setattr(voice, "transcribe_audio_bytes", fail_transcription)
     with pytest.raises(RuntimeError):
         await transcribe_telegram_voice("file", "token")
+    assert seen["args"] == (b"bounded-audio", ".oga")
     assert list(tmp_path.iterdir()) == []
 
 

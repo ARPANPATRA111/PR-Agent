@@ -1,19 +1,15 @@
 import logging
-from typing import Callable, Optional
 
 from fastapi import Request, Response
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
-
-from config import settings
 
 logger = logging.getLogger(__name__)
 
 
 def get_telegram_user_id(request: Request) -> str:
-    if hasattr(request.state, 'telegram_user_id'):
+    if hasattr(request.state, "telegram_user_id"):
         return f"telegram:{request.state.telegram_user_id}"
     return get_remote_address(request)
 
@@ -45,28 +41,34 @@ RATE_LIMITS = {
 }
 
 
-async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> Response:
+async def rate_limit_exceeded_handler(
+    request: Request, exc: RateLimitExceeded
+) -> Response:
     from fastapi.responses import JSONResponse
-    
-    retry_after = exc.detail.split("rate limit exceeded, retry in ")[-1] if exc.detail else "60 seconds"
-    
+
+    retry_after = (
+        exc.detail.split("rate limit exceeded, retry in ")[-1]
+        if exc.detail
+        else "60 seconds"
+    )
+
     logger.warning(
         f"Rate limit exceeded for {get_remote_address(request)}: {exc.detail}"
     )
-    
+
     return JSONResponse(
         status_code=429,
         content={
             "error": "rate_limit_exceeded",
             "message": "Too many requests. Please slow down.",
             "detail": exc.detail,
-            "retry_after": retry_after
+            "retry_after": retry_after,
         },
         headers={
             "Retry-After": "60",
             "X-RateLimit-Limit": request.headers.get("X-RateLimit-Limit", ""),
             "X-RateLimit-Remaining": "0",
-        }
+        },
     )
 
 

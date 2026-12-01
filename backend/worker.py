@@ -20,7 +20,7 @@ from telegram_cleanup import (
     TelegramCleanupStore,
     TelegramCleanupWorker,
 )
-from utils import setup_logging
+from logging_config import setup_logging
 
 
 async def main() -> None:
