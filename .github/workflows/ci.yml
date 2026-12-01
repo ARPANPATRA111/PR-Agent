@@ -32,7 +32,15 @@ jobs:
       - name: Format
         working-directory: backend
         run: |
-          black --check abuse_controls.py admin_cli.py assistant api auth.py             bot.py config.py domain inline_staging_worker.py logging_config.py             main.py memory.py observability.py privacy.py public_models.py             telegram_commands.py voice.py worker.py tests/test_abuse_controls.py             tests/test_free_staging_profile.py tests/test_inline_staging_worker.py             tests/test_security_boundary.py tests/test_webhook_inbox.py
+          black --check abuse_controls.py admin_cli.py assistant api auth.py \
+            bot.py config.py domain inline_staging_worker.py logging_config.py \
+            main.py memory.py observability.py privacy.py public_models.py \
+            telegram_commands.py voice.py worker.py groq_chat.py fast_paths.py \
+            telegram_fast_capture.py digest_narrator.py \
+            tests/test_abuse_controls.py tests/test_free_staging_profile.py \
+            tests/test_inline_staging_worker.py tests/test_security_boundary.py \
+            tests/test_webhook_inbox.py tests/test_fast_paths.py \
+            tests/test_fast_capture_bot.py tests/test_digest_narrator.py
       - name: Lint
         working-directory: backend
         run: ruff check .
