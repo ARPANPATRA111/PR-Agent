@@ -109,8 +109,9 @@ describe('dashboard', () => {
     ).toBeInTheDocument();
 
     // Tapping a column reveals its value; every column is reachable.
-    const columns = screen.getAllByRole('button', { name: /Dec: / });
-    expect(columns.length).toBeGreaterThanOrEqual(14);
+    // Date wording follows the runner's locale, so match on the value part.
+    const columns = screen.getAllByRole('button', { name: /: ₹/ });
+    expect(columns).toHaveLength(14);
     await user.click(columns[1]);
     expect(columns[1]).toHaveAccessibleName(/₹10/);
 

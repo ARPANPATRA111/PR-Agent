@@ -1,0 +1,81 @@
+name: Nightly database backup
+
+# Supabase's free plan keeps no downloadable backups, so this job takes one.
+# It dumps the application schema, encrypts it with a passphrase, and keeps it
+# as a workflow artifact for 7 days. The repository is public, so the dump is
+# never stored unencrypted and the connection string never appears in logs.
+#
+# Setup (repository Settings -> Secrets and variables -> Actions):
+#   BACKUP_DATABASE_URL  Supabase "Session pooler" connection string
+#                        (IPv4; GitHub runners cannot reach the IPv6-only
+#                        direct connection).
+#   BACKUP_PASSPHRASE    A long random passphrase. Store a copy somewhere safe:
+#                        without it the backups cannot be decrypted.
+#
+# Restore:
+#   gpg --decrypt pr-agent-YYYY-MM-DD.dump.gpg > backup.dump
+#   pg_restore --no-owner --no-privileges --dbname "$TARGET_URL" backup.dump
+#
+# Until both secrets exist the job skips with a notice instead of failing.
+
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST
+  workflow_dispatch:
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "${DATABASE_URL}" ] || [ -z "${PASSPHRASE}" ]; then
+            echo "::notice::Backups are off: set BACKUP_DATABASE_URL and BACKUP_PASSPHRASE to enable them."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "stamp=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dump and encrypt
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          STAMP: ${{ steps.config.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          umask 077
+          # pg_dump must be at least the server's major version; the official
+          # image tracks Supabase's current Postgres release.
+          # The URL is expanded inside the container, never on this command line.
+          docker run --rm -e DATABASE_URL postgres:17-alpine sh -c \
+            'pg_dump --dbname="$DATABASE_URL" --schema=public --format=custom --no-owner --no-privileges' \
+            | gpg --batch --yes --symmetric --cipher-algo AES256 \
+                --passphrase-fd 3 --output "pr-agent-${STAMP}.dump.gpg" \
+                3<<<"${PASSPHRASE}"
+          size=$(stat -c %s "pr-agent-${STAMP}.dump.gpg")
+          if [ "${size}" -lt 1024 ]; then
+            echo "::error::Backup is suspiciously small (${size} bytes)."
+            exit 1
+          fi
+          echo "Encrypted backup: ${size} bytes"
+
+      - name: Keep for 7 days
+        if: steps.config.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-agent-backup-${{ steps.config.outputs.stamp }}
+          path: pr-agent-*.dump.gpg
+          retention-days: 7
+          if-no-files-found: error

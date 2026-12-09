@@ -31,6 +31,7 @@ def test_free_blueprint_contains_only_free_api_and_static_site():
             "source": "/privacy",
             "destination": "/privacy.html",
         },
+        {"type": "rewrite", "source": "/terms", "destination": "/terms.html"},
         {"type": "rewrite", "source": "/*", "destination": "/index.html"},
     ]
     assert (REPOSITORY_ROOT / "backend" / "render_start.py").is_file()

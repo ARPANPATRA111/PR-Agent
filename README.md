@@ -95,6 +95,20 @@ Verified locally on 23 August 2026: 352 backend tests, 13 frontend tests, and 6 
   Telegram webhook is authenticated by its secret token and limited per
   Telegram account instead of per IP.
 
+## Operating it
+
+- **Campaign links:** share `https://t.me/Arpan_1_bot?start=yt_s01` (any short
+  lowercase tag). A new user's first tag is stored so `/stats` can show which
+  video or post brought people in.
+- **Operator stats:** send `/stats` to the bot. It replies with your Telegram ID
+  until that ID is added to `ADMIN_TELEGRAM_IDS` in Render; after that it shows
+  users, activity, AI usage, sources and recent `/feedback`, which is also
+  forwarded to you as it arrives.
+- **Backups:** `.github/workflows/backup.yml` takes an encrypted nightly
+  `pg_dump` kept for 7 days once the `BACKUP_DATABASE_URL` (Supabase *Session
+  pooler* string) and `BACKUP_PASSPHRASE` repository secrets exist. Restore
+  steps are in the workflow file.
+
 ## Run locally
 
 ```powershell
