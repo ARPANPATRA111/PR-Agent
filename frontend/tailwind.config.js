@@ -5,6 +5,9 @@ module.exports = {
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
     './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+    // lib/auth.tsx toggles the `dark` class from Telegram's colour scheme;
+    // without scanning it, the .dark theme variables are purged.
+    './src/lib/**/*.{js,ts,jsx,tsx}',
   ],
   theme: {
     container: {

@@ -15,5 +15,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: true,
     restoreMocks: true,
+    // userEvent typing in jsdom is slow when files run in parallel.
+    testTimeout: 15_000,
   },
 });

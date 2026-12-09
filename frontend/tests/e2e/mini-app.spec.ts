@@ -7,6 +7,7 @@ interface MockState {
   ledger: Array<Record<string, unknown>>;
   goals: Array<Record<string, unknown>>;
   nutrition: Array<Record<string, unknown>>;
+  budgets: Array<Record<string, unknown>>;
   expireNotes?: boolean;
 }
 
@@ -44,6 +45,7 @@ async function mockApi(
     ledger: [],
     goals: [],
     nutrition: [],
+    budgets: [],
   };
 
   await page.route('**/api/**', async (route) => {
@@ -137,6 +139,60 @@ async function mockApi(
     }
     if (path === '/api/v2/account' && method === 'DELETE') {
       await route.fulfill({ status: 204 });
+      return;
+    }
+
+    if (path === '/api/v2/insights/overview') {
+      const spent = state.ledger.reduce(
+        (total, entry) => total + Number(entry.amount_minor ?? 0),
+        0,
+      );
+      await json({
+        today: '2026-07-31',
+        timezone: 'UTC',
+        currency: 'INR',
+        spending: {
+          currency: 'INR',
+          daily: [{ date: '2026-07-31', amount_minor: spent }],
+          month_expense_minor: spent,
+          month_income_minor: 0,
+          previous_month_same_period_minor: 0,
+          month_by_category: [],
+        },
+        activity: {
+          streak_days: state.work.length ? 1 : 0,
+          active_days_last_30: state.work.length ? 1 : 0,
+          work_logs_daily: [],
+          notes_total: state.notes.length,
+        },
+        nutrition: {
+          today_calories: null,
+          today_protein_grams: null,
+          calorie_target: 2000,
+          protein_target_grams: 100,
+          daily_calories: [],
+        },
+        budgets: state.budgets,
+        upcoming_reminders: [],
+        goals: [],
+      });
+      return;
+    }
+    if (path === '/api/v2/budgets' && method === 'GET') {
+      await json(state.budgets);
+      return;
+    }
+    if (path === '/api/v2/budgets' && method === 'PUT') {
+      const budget = {
+        id: state.budgets.length + 1,
+        category: String(payload?.category ?? '').toLowerCase(),
+        currency: String(payload?.currency ?? 'INR'),
+        limit_minor: Math.round(Number(payload?.amount ?? 0) * 100),
+        spent_minor: 0,
+        percent: 0,
+      };
+      state.budgets = [...state.budgets, budget];
+      await json(budget);
       return;
     }
 
@@ -444,7 +500,7 @@ test('mobile CRUD flows, nutrition totals, and cross-user denial', async ({
   await mockApi(page);
   await page.goto('/');
 
-  await page.getByRole('button', { name: 'Open Work' }).click();
+  await page.getByRole('button', { name: 'Open Journal' }).click();
   await page.getByRole('button', { name: 'Add' }).click();
   await page.getByLabel('What did you complete?').fill('Created public API');
   await page.getByRole('button', { name: 'Add work log' }).click();
@@ -463,7 +519,7 @@ test('mobile CRUD flows, nutrition totals, and cross-user denial', async ({
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('No notes yet.')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Open Reminders' }).click();
+  await page.getByRole('button', { name: 'Open Plan' }).click();
   await page.getByRole('button', { name: 'Add' }).click();
   await page
     .getByRole('textbox', { name: 'Reminder', exact: true })
@@ -479,6 +535,12 @@ test('mobile CRUD flows, nutrition totals, and cross-user denial', async ({
   await page.getByRole('button', { name: 'Add transaction' }).click();
   await expect(page.getByText('Dinner')).toBeVisible();
 
+  await page.getByLabel('Category', { exact: true }).fill('food');
+  await page.getByLabel('Per month').fill('3000');
+  await page.getByRole('button', { name: 'Save budget' }).click();
+  await expect(page.getByText('On track')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Open More' }).click();
   await page.getByRole('button', { name: 'Open Nutrition' }).click();
   await page.getByRole('button', { name: 'Add' }).click();
   await page.getByLabel('Food description').fill('50 g paneer');
@@ -506,6 +568,7 @@ test('session expiry resets authentication and Mini App has no logout control', 
   const state = await mockApi(page);
   await page.goto('/');
   state.expireNotes = true;
+  await page.getByRole('button', { name: 'Open Journal' }).click();
   await page.getByRole('button', { name: 'Open Notes' }).click();
   await expect(
     page.getByText('Your session expired. Reopen or retry the Mini App.'),
@@ -526,6 +589,7 @@ test('provider-disabled nutrition accepts explicit manual values', async ({
 }) => {
   await mockApi(page, true, true);
   await page.goto('/');
+  await page.getByRole('button', { name: 'Open More' }).click();
   await page.getByRole('button', { name: 'Open Nutrition' }).click();
   await page.getByRole('button', { name: 'Add' }).click();
   await page.getByLabel('Food description').fill('Homemade lunch');
@@ -545,6 +609,7 @@ test('provider-disabled nutrition accepts explicit manual values', async ({
 test('account deletion requires explicit confirmation', async ({ page }) => {
   await mockApi(page);
   await page.goto('/');
+  await page.getByRole('button', { name: 'Open More' }).click();
   await page.getByRole('button', { name: 'Open Settings' }).click();
   await page.getByRole('button', { name: 'Delete account' }).click();
   const deleteButton = page.getByRole('button', { name: 'Delete my account' });

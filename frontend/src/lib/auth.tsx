@@ -16,6 +16,17 @@ interface TelegramWebApp {
   colorScheme?: 'light' | 'dark';
   ready: () => void;
   expand: () => void;
+  BackButton?: {
+    show: () => void;
+    hide: () => void;
+    onClick: (callback: () => void) => void;
+    offClick: (callback: () => void) => void;
+  };
+  HapticFeedback?: {
+    impactOccurred: (style: 'light' | 'medium' | 'heavy') => void;
+    notificationOccurred: (type: 'success' | 'warning' | 'error') => void;
+    selectionChanged: () => void;
+  };
 }
 
 declare global {

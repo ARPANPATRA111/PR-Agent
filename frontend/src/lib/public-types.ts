@@ -162,7 +162,60 @@ export interface RevealedPrivateFact extends PrivateFact {
   notes: string | null;
 }
 
+export interface BudgetProgress {
+  id: number;
+  category: string;
+  currency: string;
+  limit_minor: number;
+  spent_minor: number;
+  percent: number;
+}
+
+export interface InsightsOverview {
+  today: string;
+  timezone: string;
+  currency: string;
+  spending: {
+    currency: string;
+    daily: Array<{ date: string; amount_minor: number }>;
+    month_expense_minor: number;
+    month_income_minor: number;
+    previous_month_same_period_minor: number;
+    month_by_category: Array<{ category: string; amount_minor: number }>;
+  };
+  activity: {
+    streak_days: number;
+    active_days_last_30: number;
+    work_logs_daily: Array<{ date: string; count: number }>;
+    notes_total: number;
+  };
+  nutrition: {
+    today_calories: number | null;
+    today_protein_grams: number | null;
+    calorie_target: number | null;
+    protein_target_grams: number | null;
+    daily_calories: Array<{ date: string; calories: number | null }>;
+  };
+  budgets: BudgetProgress[];
+  upcoming_reminders: Array<{
+    id: number;
+    title: string;
+    next_run_at_utc: string;
+    schedule_type: string;
+  }>;
+  goals: Array<{
+    id: number;
+    title: string;
+    current_value: number;
+    target_value: number | null;
+    unit: string | null;
+    due_date: string | null;
+    percent: number | null;
+  }>;
+}
+
 export type ScreenName =
+  | 'more'
   | 'home'
   | 'work'
   | 'notes'

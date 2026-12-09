@@ -187,6 +187,18 @@ describe('important Mini App forms', () => {
         const url = String(urlValue);
         requestedUrls.push(url);
         if (url.includes('/ledger/summary')) return jsonResponse([]);
+        if (url.includes('/api/v2/budgets')) {
+          return jsonResponse([
+            {
+              id: 3,
+              category: 'food',
+              currency: 'INR',
+              limit_minor: 300000,
+              spent_minor: 270000,
+              percent: 90,
+            },
+          ]);
+        }
         return jsonResponse([
           {
             id: 7,
@@ -230,6 +242,11 @@ describe('important Mini App forms', () => {
     expect(screen.getByText(/Income · 2026-07-06/)).toHaveClass('text-emerald-700');
     expect(screen.getByText('Bills')).toBeInTheDocument();
     expect(requestedUrls.some((url) => url.endsWith('/api/v2/ledger?limit=100'))).toBe(true);
+    // The budget meter pairs its status colour with an icon and a word.
+    expect(await screen.findByText('Near limit')).toBeInTheDocument();
+    expect(
+      screen.getByRole('meter', { name: 'food budget used' }),
+    ).toHaveAttribute('aria-valuenow', '90');
 
     await user.click(screen.getByRole('button', { name: 'One month' }));
     await waitFor(() =>
