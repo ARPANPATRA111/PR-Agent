@@ -5,10 +5,12 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
 import logging
+import re
 from zoneinfo import ZoneInfo
 
 from abuse_controls import QuotaService
 from config import settings
+from domain.budgets import budget_warning_for
 from domain.errors import DomainError
 from domain.schemas import (
     GoalCreate,
@@ -26,10 +28,14 @@ from domain.schemas import (
     WorkLogUpdate,
 )
 from domain.services import DomainServices
+from fast_paths import guess_category
 from models import TelegramMessage
 from nutrition.providers import get_nutrition_provider
 
 logger = logging.getLogger(__name__)
+
+# Deep-link payloads such as "yt_s01" or "public"; anything else is "direct".
+SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 
 class DeterministicCommandMixin:
@@ -67,17 +73,17 @@ class DeterministicCommandMixin:
                 # fetch the static asset during a deploy or CDN transition.
                 logger.exception("Unable to send Telegram welcome image")
 
-        show_pin_tip = False
-        if settings.public_v2_enabled:
-            show_pin_tip = await asyncio.to_thread(
-                self._consume_pin_chat_tip,
-                message,
-            )
+        show_pin_tip, timezone_name = await asyncio.to_thread(
+            self._start_bookkeeping,
+            message,
+        )
         pin_tip = (
             "\n\n📌 <b>One-time tip:</b> Pin this chat in Telegram now. I remove "
             "processed messages after about 40 hours to keep things tidy, and "
             "pinning the conversation keeps PR-Agent easy to find."
-            if show_pin_tip and settings.message_cleanup_enabled
+            if show_pin_tip
+            and settings.public_v2_enabled
+            and settings.message_cleanup_enabled
             else ""
         )
         await self.telegram.send_message(
@@ -89,10 +95,12 @@ class DeterministicCommandMixin:
             '🎙️ <i>"Spent 200 rupees on lunch"</i>\n'
             '🎙️ <i>"Remind me to call Ravi tomorrow at 6 pm"</i>\n'
             '🎙️ <i>"I had two parathas and a cup of tea"</i>\n'
-            '🎙️ <i>"Show me all my notes"</i>\n\n'
-            "I track work, notes, reminders, goals, money, and meals. "
-            "I will always show you what I understood and wait for you to tap "
-            "✅ before saving anything.\n\n"
+            '🎙️ <i>"Set my food budget to 3000"</i>\n\n'
+            "I track work, notes, reminders, goals, money, budgets, and meals. "
+            "Clear requests are saved straight away with an ↩️ Undo button; "
+            "if I am unsure what you meant, I ask before saving.\n\n"
+            f"🕐 Times use <b>{escape(timezone_name)}</b>. Not right? Change it "
+            "in /settings.\n\n"
             "🔒 Your records are private to your Telegram account. Nobody else "
             "can see them, and you can export or delete everything at any time."
             f"{self._privacy_sentence()}\n\n"
@@ -101,24 +109,47 @@ class DeterministicCommandMixin:
             queue_cleanup=False,
         )
 
-    def _consume_pin_chat_tip(self, message: TelegramMessage) -> bool:
-        """Mark the discovery hint as shown for this Telegram user."""
+    def _start_bookkeeping(self, message: TelegramMessage) -> tuple[bool, str]:
+        """Record first-touch attribution; return (show pin tip, timezone).
+
+        ``/start yt_s01`` deep links tag which video or post brought someone
+        in. Only the first source is kept, and only a short slug is stored.
+        """
         if message.from_user is None:
-            return False
+            return False, settings.timezone
+        parts = (message.text or "").split(maxsplit=1)
+        source = parts[1].strip().lower() if len(parts) == 2 else ""
         with self.memory.get_session() as session:
-            owner = DomainServices(session).ensure_owner(
+            service = DomainServices(session)
+            owner = service.ensure_owner(
                 telegram_id=message.from_user.id,
                 first_name=message.from_user.first_name,
                 last_name=message.from_user.last_name,
                 username=message.from_user.username,
             )
             preferences = dict(owner.preferences or {})
-            if preferences.get("pin_chat_tip_shown"):
-                return False
-            preferences["pin_chat_tip_shown"] = True
-            owner.preferences = preferences
-            session.flush()
-            return True
+            changed = False
+            if "acquisition_source" not in preferences:
+                now = datetime.now(timezone.utc)
+                created = owner.created_at or now
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                if now - created > timedelta(hours=1):
+                    # Joined before attribution existed: not a new arrival.
+                    label = "pre_tracking"
+                else:
+                    label = source if SOURCE_PATTERN.fullmatch(source) else "direct"
+                preferences["acquisition_source"] = label
+                preferences["acquired_on"] = created.date().isoformat()
+                changed = True
+            show_tip = not preferences.get("pin_chat_tip_shown")
+            if show_tip:
+                preferences["pin_chat_tip_shown"] = True
+                changed = True
+            if changed:
+                owner.preferences = preferences
+                session.flush()
+            return show_tip, service.get_schedule_preferences(owner.id)["timezone"]
 
     @staticmethod
     def _privacy_sentence() -> str:
@@ -150,7 +181,7 @@ class DeterministicCommandMixin:
         )
 
     async def _cmd_help(self, message: TelegramMessage) -> None:
-        account_commands = "/settings · /export · /deleteaccount · /privacy"
+        account_commands = "/settings · /export · /deleteaccount · /privacy · /feedback"
         if settings.vault_enabled:
             account_commands += " · /vault"
         await self.telegram.send_message(
@@ -164,11 +195,12 @@ class DeterministicCommandMixin:
             "/expense AMOUNT CURRENCY DESCRIPTION\n"
             "/income AMOUNT CURRENCY DESCRIPTION\n"
             "/goal TEXT\n"
+            "/budget CATEGORY AMOUNT\n"
             "/food FOOD\n"
             "/remind once YYYY-MM-DD HH:MM TIMEZONE TEXT\n\n"
             "<b>Review</b>\n"
             "/today · /week · /logs · /notes · /ledger\n"
-            "/spending · /nutrition · /goals · /reminders\n\n"
+            "/spending · /budget · /nutrition · /goals · /reminders\n\n"
             "<b>Account</b>\n"
             f"{account_commands}\n\n"
             "Examples:\n"
@@ -421,6 +453,7 @@ class DeterministicCommandMixin:
                 amount=Decimal(parts[1]),
                 currency=parts[2],
                 description=parts[3],
+                category=guess_category(parts[3]),
                 timezone=settings.timezone,
                 capture_source="telegram_text",
                 transaction_at_local=datetime.fromtimestamp(message.date, timezone.utc),
@@ -432,12 +465,20 @@ class DeterministicCommandMixin:
                 f"❌ {escape(str(exc))}",
             )
             return
-        await self._domain_reply(
-            message,
-            lambda service, owner: (
-                lambda row: f"✅ {direction.title()} <b>#{row.public_id}</b> saved."
-            )(service.create_ledger_entry(owner, data)),
-        )
+
+        def operation(service: DomainServices, owner: int) -> str:
+            # The owner's timezone decides which local day the entry counts on.
+            owner_timezone = service.get_schedule_preferences(owner)["timezone"]
+            row = service.create_ledger_entry(
+                owner, data.model_copy(update={"timezone": owner_timezone})
+            )
+            category = f" · {escape(row.category)}" if row.category else ""
+            return (
+                f"✅ {direction.title()} <b>#{row.public_id}</b> saved{category}."
+                f"{budget_warning_for(service.session, row)}"
+            )
+
+        await self._domain_reply(message, operation)
 
     async def _v2_list_ledger(self, message: TelegramMessage) -> None:
         def operation(service, owner):

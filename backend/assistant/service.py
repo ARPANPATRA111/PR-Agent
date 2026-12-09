@@ -40,6 +40,7 @@ from assistant.schemas import (
     UpdateRecordAction,
     UpdateSettingsAction,
 )
+from domain.budgets import budget_warning_for
 from domain.errors import DomainError, RecordNotFound
 from domain.schemas import (
     EstimatedNutritionItem,
@@ -1738,9 +1739,10 @@ class BoundedAssistant(VaultMixin, ReferenceMixin, MutationMixin, RetrievalMixin
                 ("💸", "Expense") if action.direction == "expense" else ("💰", "Income")
             )
             category = f" · {escape(row.category)}" if row.category else ""
+            warning = budget_warning_for(service.session, row)
             return AssistantReply(
                 f"{icon} {label} saved: <b>{money(action.amount, row.currency)}</b> "
-                f"· {escape(_clip(action.description, 80))}{category}",
+                f"· {escape(_clip(action.description, 80))}{category}{warning}",
                 "completed",
                 "ledger_entry",
                 row.id,

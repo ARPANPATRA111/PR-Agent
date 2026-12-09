@@ -22,6 +22,7 @@ from public_models import (
     AccountExportRequest,
     AgentRun,
     ApplicationSession,
+    Budget,
     DigestDelivery,
     InviteCode,
     LedgerEntry,
@@ -35,6 +36,7 @@ from public_models import (
     Reminder,
     ScheduledDigest,
     TrackedGoal,
+    UserFeedback,
     UserPreference,
     WorkLog,
     TelegramMessage,
@@ -308,6 +310,28 @@ class PrivacyService:
                 for row in self.session.query(TrackedGoal)
                 .filter(TrackedGoal.owner_id == owner_id)
                 .order_by(TrackedGoal.id)
+            ],
+            "budgets": [
+                _record(
+                    row,
+                    (
+                        "id",
+                        "category",
+                        "currency",
+                        "monthly_limit_minor",
+                        "created_at",
+                        "updated_at",
+                    ),
+                )
+                for row in self.session.query(Budget)
+                .filter(Budget.owner_id == owner_id)
+                .order_by(Budget.id)
+            ],
+            "feedback": [
+                _record(row, ("message", "created_at"))
+                for row in self.session.query(UserFeedback)
+                .filter(UserFeedback.owner_id == owner_id)
+                .order_by(UserFeedback.id)
             ],
             "summary_metadata": [
                 _record(

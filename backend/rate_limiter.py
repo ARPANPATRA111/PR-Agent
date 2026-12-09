@@ -51,7 +51,7 @@ def _record_source(source: str) -> None:
         # Logged once per process so operators can confirm which header the
         # platform actually supplies. The address itself is never logged.
         _reported_sources.add(source)
-        logger.info("client_ip_source", extra={"client_ip_source": source})
+        logger.info("client_ip_source=%s", source)
 
 
 def client_ip(request: Request) -> str:
@@ -87,8 +87,7 @@ async def rate_limit_exceeded_handler(
 ) -> JSONResponse:
     runtime_metrics.increment("http_ip_rate_limit_rejections")
     logger.warning(
-        "ip_rate_limit_exceeded",
-        extra={"path": request.url.path, "limit": str(exc.detail)},
+        "ip_rate_limit_exceeded limit=%s", exc.detail, extra={"path": request.url.path}
     )
     return JSONResponse(
         status_code=429,

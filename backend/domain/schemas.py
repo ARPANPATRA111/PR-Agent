@@ -220,6 +220,24 @@ class NoteResponse(OwnerScopedRecordResponse):
     capture_source: str
 
 
+class BudgetUpsert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str = Field(min_length=1, max_length=64)
+    amount: Decimal = Field(gt=0, max_digits=18, decimal_places=3)
+    currency: str = Field(min_length=3, max_length=3)
+
+    @field_validator("currency")
+    @classmethod
+    def currency_is_supported(cls, value: str) -> str:
+        normalized = value.upper()
+        if normalized not in SUPPORTED_CURRENCIES:
+            raise ValueError("Unsupported ISO 4217 currency")
+        return normalized
+
+    _category = field_validator("category")(_reject_control_characters)
+
+
 class LedgerCreate(IdempotentCreate):
     direction: Literal["expense", "income"]
     amount: Decimal = Field(gt=0, max_digits=18, decimal_places=3)

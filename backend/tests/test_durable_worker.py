@@ -35,9 +35,11 @@ class FakeGateway:
     def __init__(self, outcomes=None):
         self.outcomes = list(outcomes or [])
         self.messages = []
+        self.markups = []
 
-    async def send(self, chat_id, text):
+    async def send(self, chat_id, text, reply_markup=None):
         self.messages.append((chat_id, text))
+        self.markups.append(reply_markup)
         outcome = self.outcomes.pop(0) if self.outcomes else 900 + len(self.messages)
         if isinstance(outcome, Exception):
             raise outcome

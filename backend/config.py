@@ -380,11 +380,27 @@ class Settings(BaseSettings):
         description="Comma-separated list of allowed CORS origins",
     )
 
+    admin_telegram_ids: str = Field(
+        default="",
+        description=(
+            "Comma-separated numeric Telegram user IDs allowed to use operator "
+            "commands such as /stats, and to receive /feedback messages."
+        ),
+    )
+
     @property
     def cors_origins_list(self) -> List[str]:
         return [
             origin.strip() for origin in self.cors_origins.split(",") if origin.strip()
         ]
+
+    @property
+    def admin_telegram_id_set(self) -> frozenset[int]:
+        return frozenset(
+            int(value)
+            for value in (part.strip() for part in self.admin_telegram_ids.split(","))
+            if value.isdigit()
+        )
 
     @property
     def effective_session_signing_secret(self) -> str:

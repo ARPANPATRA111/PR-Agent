@@ -9,19 +9,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from html import escape
 from zoneinfo import ZoneInfo
 
 from assistant.context import _default_currency
+from domain.budgets import (
+    BudgetService,
+    budget_warning_for,
+    format_budget_overview,
+    format_minor,
+)
 from domain.errors import DomainError, RecordNotFound
-from domain.schemas import LedgerCreate, ReminderCreate
+from domain.schemas import LedgerCreate, ReminderCreate, ReminderUpdate
 from domain.services import DomainServices
 from fast_paths import (
+    BudgetCapture,
     LedgerCapture,
     ReminderCapture,
     guess_category,
+    parse_budget,
     parse_ledger,
     parse_reminder,
 )
@@ -38,6 +46,9 @@ UNDO_TARGETS = {
     "wl": (WorkLog, True),
     "re": (Reminder, False),
 }
+REMOVE_WORDS = {"off", "remove", "delete", "clear", "none", "0"}
+SNOOZE_MINUTES = {"10", "60"}
+CURRENCY_SIGNS = {"₹", "$", "€", "£"}
 _DELETE = {
     LedgerEntry: "delete_ledger_entry",
     Note: "delete_note",
@@ -105,6 +116,12 @@ class FastCaptureMixin:
                 await self._save_fast_reminder(message, reminder, tz_name, now_local)
                 return True
             return False
+        if "budget" in lowered:
+            budget = parse_budget(text, currency)
+            if budget is not None:
+                await self._save_fast_budget(message, budget)
+                return True
+            return False
         ledger = parse_ledger(text, currency)
         if ledger is not None:
             await self._save_fast_ledger(message, ledger, tz_name)
@@ -130,10 +147,14 @@ class FastCaptureMixin:
 
         def operation(service: DomainServices, owner_id: int):
             row = service.create_ledger_entry(owner_id, data)
-            return row.public_id, row.category
+            return (
+                row.public_id,
+                row.category,
+                budget_warning_for(service.session, row),
+            )
 
         try:
-            public_id, category = await asyncio.to_thread(
+            public_id, category, warning = await asyncio.to_thread(
                 self._run_domain, message, operation
             )
         except (DomainError, ValueError) as exc:
@@ -148,9 +169,87 @@ class FastCaptureMixin:
         await self.telegram.send_message(
             message.chat.get("id"),
             f"{icon} {label} saved: <b>{money(capture.amount, capture.currency)}</b> "
-            f"· {escape(capture.description)}{tail}",
+            f"· {escape(capture.description)}{tail}{warning}",
             reply_markup=undo_markup("le", public_id),
         )
+
+    async def _v2_budgets(self, message: TelegramMessage) -> None:
+        """/budget, /budget food 3000 [INR], /budget food off."""
+        parts = (message.text or "").split(maxsplit=1)
+        body = " ".join(parts[1].split()) if len(parts) == 2 else ""
+        if not body:
+            await self._domain_reply(
+                message,
+                lambda service, owner_id: format_budget_overview(
+                    BudgetService(service.session).progress(owner_id)
+                ),
+            )
+            return
+        words = body.split()
+        if len(words) >= 2 and words[-1].lower() in REMOVE_WORDS:
+            capture = BudgetCapture(" ".join(words[:-1]).lower(), None, None)
+        else:
+            if message.from_user is None:
+                return
+            _, _, currency = await asyncio.to_thread(self._owner_defaults, message)
+            split = next(
+                (
+                    index
+                    for index, word in enumerate(words)
+                    if any(ch.isdigit() for ch in word) or word in CURRENCY_SIGNS
+                ),
+                len(words),
+            )
+            category = " ".join(words[:split])
+            capture = (
+                parse_budget(f"{category} budget {' '.join(words[split:])}", currency)
+                if category
+                else None
+            )
+        if capture is None:
+            await self.telegram.send_message(
+                message.chat.get("id"),
+                "Use <code>/budget</code> to see budgets, "
+                "<code>/budget food 3000</code> to set one, or "
+                "<code>/budget food off</code> to remove it.",
+            )
+            return
+        await self._save_fast_budget(message, capture)
+
+    async def _save_fast_budget(
+        self, message: TelegramMessage, capture: BudgetCapture
+    ) -> None:
+        def operation(service: DomainServices, owner_id: int) -> str:
+            budgets = BudgetService(service.session)
+            if capture.amount is None:
+                removed = budgets.delete_budget_by_category(owner_id, capture.category)
+                if removed:
+                    return f"🗑 Removed your <b>{escape(capture.category)}</b> budget."
+                return f"You have no <b>{escape(capture.category)}</b> budget."
+            row = budgets.set_budget(
+                owner_id, capture.category, capture.amount, capture.currency
+            )
+            progress = next(
+                item for item in budgets.progress(owner_id) if item.id == row.id
+            )
+            spent = format_minor(progress.spent_minor, progress.currency)
+            return (
+                f"🎯 Monthly <b>{escape(row.category)}</b> budget set to "
+                f"<b>{money(capture.amount, capture.currency)}</b>.\n"
+                f"Spent so far this month: {spent} "
+                f"({progress.as_dict()['percent']}%). "
+                "I'll warn you at 80% and 100%."
+            )
+
+        try:
+            reply = await asyncio.to_thread(self._run_domain, message, operation)
+        except (DomainError, ValueError) as exc:
+            await self.telegram.send_message(
+                message.chat.get("id"), f"❌ {escape(str(exc))}"
+            )
+            return
+        runtime_metrics.increment("fast_path_budget")
+        await self.telegram.send_message(message.chat.get("id"), reply)
 
     async def _save_fast_reminder(
         self,
@@ -206,6 +305,85 @@ class FastCaptureMixin:
             return self._run_domain(message, operation)
         except RecordNotFound:
             return False
+
+    def _snooze_reminder(
+        self, message: TelegramMessage, reminder_id: int, minutes: int
+    ) -> datetime:
+        """Move a one-time reminder, or add a one-off copy of a recurring one."""
+
+        def operation(service: DomainServices, owner_id: int) -> datetime:
+            reminder = service.get_reminder(owner_id, reminder_id)
+            zone = ZoneInfo(reminder.timezone)
+            due_local = (
+                datetime.now(timezone.utc).astimezone(zone).replace(tzinfo=None)
+                + timedelta(minutes=minutes)
+            ).replace(second=0, microsecond=0)
+            if reminder.schedule_type == "once":
+                service.update_reminder(
+                    owner_id,
+                    reminder.id,
+                    ReminderUpdate(
+                        version=reminder.version,
+                        start_at_local=due_local,
+                        enabled=True,
+                    ),
+                )
+            else:
+                service.create_reminder(
+                    owner_id,
+                    ReminderCreate(
+                        title=reminder.title,
+                        description=reminder.description,
+                        schedule_type="once",
+                        start_at_local=due_local,
+                        timezone=reminder.timezone,
+                        idempotency_key=(
+                            f"snooze:{reminder.id}:{message.message_id}:{minutes}"
+                        ),
+                    ),
+                )
+            return due_local
+
+        return self._run_domain(message, operation)
+
+    async def _handle_reminder_callback(self, callback, actor_message, parts) -> bool:
+        """rem:snooze:<id>:<minutes> and rem:done:<id> on delivered reminders."""
+        if len(parts) < 3 or parts[0] != "rem" or not parts[2].isdigit():
+            return False
+        reminder_id = int(parts[2])
+        original = escape(callback.message.text or "")
+        if parts[1] == "snooze" and len(parts) == 4 and parts[3] in SNOOZE_MINUTES:
+            try:
+                due_local = await asyncio.to_thread(
+                    self._snooze_reminder, actor_message, reminder_id, int(parts[3])
+                )
+            except (DomainError, ValueError):
+                await self.telegram.answer_callback_query(
+                    callback.id, "This reminder no longer exists."
+                )
+                return True
+            label = due_local.strftime("%I:%M %p").lstrip("0")
+            await self.telegram.answer_callback_query(
+                callback.id, f"Snoozed to {label}"
+            )
+            footer = f"😴 Snoozed until {label}."
+            runtime_metrics.increment("reminder_snoozed")
+        elif parts[1] == "done" and len(parts) == 3:
+            await self.telegram.answer_callback_query(callback.id, "Nice work!")
+            footer = "✅ Done."
+            runtime_metrics.increment("reminder_done")
+        else:
+            return False
+        try:
+            await self.telegram.edit_message_text(
+                actor_message.chat.get("id"),
+                callback.message.message_id,
+                f"{original}\n\n{footer}",
+                reply_markup={"inline_keyboard": []},
+            )
+        except Exception:
+            logger.warning("Unable to update reminder message")
+        return True
 
     async def _handle_undo_callback(self, callback, actor_message, parts) -> bool:
         if len(parts) != 3 or parts[0] != "undo" or parts[1] not in UNDO_TARGETS:

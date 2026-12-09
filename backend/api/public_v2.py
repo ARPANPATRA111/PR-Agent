@@ -13,8 +13,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from abuse_controls import QuotaService
 from auth import TokenData, get_current_user
 from config import settings
+from domain.budgets import BudgetService
 from domain.errors import DomainError, RecordNotFound
+from domain.insights import InsightsService
 from domain.schemas import (
+    BudgetUpsert,
     GoalCreate,
     GoalResponse,
     GoalUpdate,
@@ -280,6 +283,38 @@ def delete_ledger_entry(record_id: int, context: DomainContext = Context):
     row = context.service.get_ledger_entry_by_public_id(context.owner_id, record_id)
     context.service.delete_ledger_entry(context.owner_id, row.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/budgets")
+def list_budgets(context: DomainContext = Context):
+    return [
+        item.as_dict()
+        for item in BudgetService(context.service.session).progress(context.owner_id)
+    ]
+
+
+@router.put("/budgets")
+def upsert_budget(data: BudgetUpsert, context: DomainContext = Context):
+    budgets = BudgetService(context.service.session)
+    row = budgets.set_budget(
+        context.owner_id, data.category, data.amount, data.currency
+    )
+    return next(
+        item.as_dict()
+        for item in budgets.progress(context.owner_id)
+        if item.id == row.id
+    )
+
+
+@router.delete("/budgets/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_budget(budget_id: int, context: DomainContext = Context):
+    BudgetService(context.service.session).delete_budget(context.owner_id, budget_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/insights/overview")
+def insights_overview(context: DomainContext = Context):
+    return InsightsService(context.service.session).overview(context.owner_id)
 
 
 @router.post(

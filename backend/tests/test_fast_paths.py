@@ -121,3 +121,29 @@ def test_note_requests_that_are_not_creates_fall_through(text):
     from fast_paths import parse_explicit_note
 
     assert parse_explicit_note(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "category", "amount"),
+    [
+        ("set food budget to 3000", "food", "3000"),
+        ("my travel budget is ₹2,000", "travel", "2000"),
+        ("groceries budget 4500 per month", "groceries", "4500"),
+        ("set monthly shopping budget of 1500 rs", "shopping", "1500"),
+    ],
+)
+def test_budget_capture(text, category, amount):
+    from fast_paths import parse_budget
+
+    capture = parse_budget(text, "INR")
+    assert capture.category == category
+    assert capture.amount == Decimal(amount)
+    assert capture.currency == "INR"
+
+
+def test_budget_removal_and_non_matches():
+    from fast_paths import parse_budget
+
+    assert parse_budget("remove my food budget", "INR").amount is None
+    assert parse_budget("what is my budget", "INR") is None
+    assert parse_budget("set food budget to 3000", None) is None

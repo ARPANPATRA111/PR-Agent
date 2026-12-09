@@ -317,6 +317,44 @@ def _reminder(
     return ReminderCapture(start_local=start, title=title[0].upper() + title[1:])
 
 
+@dataclass(frozen=True)
+class BudgetCapture:
+    category: str
+    amount: Decimal | None  # None means "remove this budget"
+    currency: str | None
+
+
+def parse_budget(text: str, default_currency: str | None) -> BudgetCapture | None:
+    """'set food budget to 3000', 'my travel budget is ₹2000', 'remove food budget'."""
+    lowered = " ".join(text.lower().split()).rstrip(".!")
+    remove = re.fullmatch(
+        r"(?:remove|delete|clear|stop)\s+(?:my\s+|the\s+)?(?P<cat>[a-z][a-z &]{1,30}?)"
+        r"\s+budget",
+        lowered,
+    )
+    if remove:
+        return BudgetCapture(remove.group("cat").strip(), None, None)
+    match = re.fullmatch(
+        rf"(?:set\s+)?(?:my\s+|a\s+)?(?:monthly\s+)?(?P<cat>[a-z][a-z &]{{1,30}}?)"
+        rf"\s+budget\s+(?:to\s+|of\s+|is\s+|as\s+|=\s*)?(?P<prefix>{_CURRENCY})?\s*"
+        rf"(?P<amount>{_AMOUNT})\s*(?P<suffix>{_CURRENCY})?"
+        rf"(?:\s+(?:a|per|every)\s+month|\s+monthly)?",
+        lowered,
+    )
+    if not match:
+        return None
+    category = match.group("cat").strip()
+    if category in {"my", "the", "set", "monthly"}:
+        return None
+    currency = _currency(
+        match.group("prefix") or match.group("suffix"), default_currency
+    )
+    amount = _amount(match.group("amount"))
+    if not currency or not amount:
+        return None
+    return BudgetCapture(category, amount, currency)
+
+
 _EXPLICIT_NOTE = re.compile(
     r"^(?:please\s+)?(?:create|make|add|save|write|take)\s+(?:a\s+|me\s+a\s+)?"
     r"(?:new\s+)?note\s*(?:that\s+says|saying|which\s+says|:|-)\s*(?P<body>.+)$"

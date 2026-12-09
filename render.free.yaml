@@ -93,6 +93,10 @@ services:
       # omits the link rather than showing a broken one.
       - key: PRIVACY_POLICY_URL
         sync: false
+      # Numeric Telegram user IDs (comma separated) allowed to run /stats and
+      # to receive /feedback messages. Send /stats to the bot to see your ID.
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
       # Model chain: primary -> secondary -> fallback. Each Groq model has its

@@ -703,6 +703,57 @@ class TrackedGoal(PublicBase, TimestampMixin):
     )
 
 
+class Budget(PublicBase, TimestampMixin):
+    """A monthly spending limit for one expense category in one currency."""
+
+    __tablename__ = "budgets"
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    category = Column(String(64), nullable=False)
+    currency = Column(String(3), nullable=False)
+    monthly_limit_minor = Column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("monthly_limit_minor > 0", name="limit_positive"),
+        CheckConstraint("length(currency) = 3", name="currency_code_length"),
+        UniqueConstraint(
+            "owner_id",
+            "category",
+            "currency",
+            name="uq_budgets_owner_id_category_currency",
+        ),
+    )
+
+
+class UserFeedback(PublicBase):
+    """Free-text product feedback sent with /feedback."""
+
+    __tablename__ = "user_feedback"
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    message = Column(Text, nullable=False)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=utc_timestamp(),
+    )
+
+    __table_args__ = (
+        CheckConstraint("length(message) <= 2000", name="message_length"),
+        Index("ix_user_feedback_created_at", "created_at"),
+    )
+
+
 class TelegramMessage(PublicBase, TimestampMixin):
     __tablename__ = "telegram_messages"
 

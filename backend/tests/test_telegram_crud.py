@@ -29,12 +29,13 @@ from public_models import (
 class FakeTelegramClient:
     def __init__(self):
         self.messages: list[str] = []
+        self.chat_ids: list[int] = []
         self.message_options: list[dict] = []
         self.callback_answers: list[tuple[str, str | None]] = []
         self.photos: list[tuple[int, str, dict]] = []
 
     async def send_message(self, chat_id, text, **kwargs):
-        del chat_id
+        self.chat_ids.append(chat_id)
         self.messages.append(text)
         self.message_options.append(kwargs)
         return {"ok": True}

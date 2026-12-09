@@ -46,7 +46,9 @@ class DeliveryFailure(Exception):
 
 
 class MessageGateway(Protocol):
-    async def send(self, chat_id: int, text: str) -> int | None: ...
+    async def send(
+        self, chat_id: int, text: str, reply_markup: dict | None = None
+    ) -> int | None: ...
 
 
 class DigestNarrator(Protocol):
@@ -59,9 +61,13 @@ class TelegramMessageGateway:
     def __init__(self, token: str):
         self.client = TelegramClient(token)
 
-    async def send(self, chat_id: int, text: str) -> int | None:
+    async def send(
+        self, chat_id: int, text: str, reply_markup: dict | None = None
+    ) -> int | None:
         try:
-            result = await self.client.send_message(chat_id, text)
+            result = await self.client.send_message(
+                chat_id, text, reply_markup=reply_markup
+            )
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             raise DeliveryFailure("telegram_timeout") from exc
         if result.get("ok"):
@@ -763,6 +769,19 @@ class DurableDeliveryStore:
             session.close()
 
 
+def reminder_markup(reminder_id: int) -> dict:
+    """Snooze and Done buttons; handled by FastCaptureMixin in the bot."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "😴 10 min", "callback_data": f"rem:snooze:{reminder_id}:10"},
+                {"text": "😴 1 hour", "callback_data": f"rem:snooze:{reminder_id}:60"},
+                {"text": "✅ Done", "callback_data": f"rem:done:{reminder_id}"},
+            ]
+        ]
+    }
+
+
 def format_reminder(claim: ReminderClaim) -> str:
     text = f"⏰ <b>Reminder</b>\n{escape(claim.title)}"
     if claim.description:
@@ -856,6 +875,7 @@ class DurableWorker:
             message_id = await self.gateway.send(
                 claim.chat_id,
                 format_reminder(claim),
+                reply_markup=reminder_markup(claim.reminder_id),
             )
         except DeliveryFailure as failure:
             await asyncio.to_thread(

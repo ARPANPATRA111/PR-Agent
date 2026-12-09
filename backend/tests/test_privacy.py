@@ -145,6 +145,7 @@ def test_export_contains_all_sections_and_excludes_other_tenant(privacy_db):
             "nutrition_logs",
             "nutrition_items",
             "goals",
+            "budgets",
             "preferences",
             "summary_metadata",
         } <= payload.keys()

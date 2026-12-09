@@ -24,6 +24,7 @@ from nutrition.providers import get_nutrition_provider
 from privacy import PrivacyService
 from telegram_commands import DeterministicCommandMixin
 from telegram_fast_capture import FastCaptureMixin, undo_markup
+from telegram_operator import OperatorCommandMixin
 from fast_paths import canned_reply
 from voice import (
     daily_voice_unit_limit,
@@ -251,17 +252,19 @@ class TelegramClient:
             {"command": "today", "description": "What I did today"},
             {"command": "week", "description": "This week so far"},
             {"command": "spending", "description": "Money in and out"},
+            {"command": "budget", "description": "Monthly budgets"},
             {"command": "notes", "description": "My notes"},
             {"command": "reminders", "description": "My reminders"},
             {"command": "goals", "description": "My goals"},
             {"command": "settings", "description": "Preferences"},
             {"command": "deleteaccount", "description": "Delete all my data"},
+            {"command": "feedback", "description": "Tell the maker what to improve"},
             {"command": "privacy", "description": "How your data is used"},
             {"command": "help", "description": "All commands"},
         ]
         if settings.vault_enabled:
             commands.insert(
-                7,
+                8,
                 {"command": "vault", "description": "Encrypted private facts"},
             )
         return await self._request_with_retry(
@@ -277,7 +280,7 @@ class TelegramClient:
         return await self._request_with_retry("GET", "getWebhookInfo")
 
 
-class BotHandler(DeterministicCommandMixin, FastCaptureMixin):
+class BotHandler(DeterministicCommandMixin, FastCaptureMixin, OperatorCommandMixin):
     def __init__(self):
         self.telegram = TelegramClient(settings.telegram_bot_token)
         self.memory = get_memory_manager()
@@ -369,6 +372,8 @@ class BotHandler(DeterministicCommandMixin, FastCaptureMixin):
                 await asyncio.to_thread(self._require_beta_access, actor_message)
             parts = (callback.data or "").split(":")
             if await self._handle_undo_callback(callback, actor_message, parts):
+                return
+            if await self._handle_reminder_callback(callback, actor_message, parts):
                 return
             if (
                 len(parts) == 3
@@ -649,11 +654,15 @@ class BotHandler(DeterministicCommandMixin, FastCaptureMixin):
             "/week": self._v2_week_summary,
             "/summary": self._v2_week_summary,
             "/spending": self._v2_spending_summary,
+            "/budget": self._v2_budgets,
+            "/budgets": self._v2_budgets,
             "/settings": self._v2_settings_link,
             "/vault": self._v2_vault_link,
             "/export": self._v2_export_link,
             "/deleteaccount": self._v2_reset_my_data,
             "/privacy": self._cmd_privacy,
+            "/feedback": self._v2_feedback,
+            "/stats": self._v2_stats,
         }
 
         handler = commands.get(command)
