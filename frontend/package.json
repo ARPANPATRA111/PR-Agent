@@ -1,6 +1,6 @@
 {
-  "name": "weekly-progress-dashboard",
-  "version": "1.0.0",
+  "name": "pr-agent-mini-app",
+  "version": "2.0.0",
   "description": "Secure mobile-first Telegram Mini App for PR-Agent",
   "private": true,
   "packageManager": "pnpm@10.11.0",

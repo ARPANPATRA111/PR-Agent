@@ -172,6 +172,14 @@ class Settings(BaseSettings):
         ge=10,
         le=5000,
     )
+    trust_proxy_headers: bool = Field(
+        default=True,
+        description=(
+            "Read the client address from the platform edge headers "
+            "(True-Client-IP, CF-Connecting-IP, X-Forwarded-For). Disable only "
+            "when the API is exposed directly without a proxy."
+        ),
+    )
     per_user_daily_text_limit: int = Field(default=250, ge=1, le=10000)
     per_user_daily_ai_limit: int = Field(default=25, ge=1, le=5000)
     per_user_daily_nutrition_limit: int = Field(default=50, ge=1, le=1000)

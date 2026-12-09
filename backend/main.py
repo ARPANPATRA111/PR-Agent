@@ -225,7 +225,7 @@ app = FastAPI(
     ),
 )
 
-from rate_limiter import setup_rate_limiting, limiter, RATE_LIMITS
+from rate_limiter import HEALTH_LIMIT, client_ip, limiter, setup_rate_limiting
 
 setup_rate_limiting(app)
 
@@ -350,7 +350,7 @@ async def enforce_private_api_identity(request: Request, call_next):
 
 
 @app.get("/", tags=["Health"])
-@limiter.limit(RATE_LIMITS["health"])
+@limiter.limit(HEALTH_LIMIT)
 async def root(request: Request, response: Response):
     return {
         "status": "healthy",
@@ -362,7 +362,7 @@ async def root(request: Request, response: Response):
 
 @app.head("/", tags=["Health"])
 @app.head("/health", tags=["Health"])
-@limiter.limit(RATE_LIMITS["health"])
+@limiter.limit(HEALTH_LIMIT)
 async def keep_alive_check(request: Request, response: Response):
     """Lightweight liveness endpoint for platform health checks."""
     return Response(status_code=200)
@@ -370,7 +370,7 @@ async def keep_alive_check(request: Request, response: Response):
 
 @app.get("/health", tags=["Health"])
 @app.get("/api/health", tags=["Health"])
-@limiter.limit(RATE_LIMITS["health"])
+@limiter.limit(HEALTH_LIMIT)
 async def health_check(request: Request, response: Response):
     return {
         "status": "healthy",
@@ -525,7 +525,6 @@ async def run_inbox_replay_loop(
 
 
 @app.post("/webhook", tags=["Telegram"])
-@limiter.limit(RATE_LIMITS["webhook"])
 async def telegram_webhook(
     request: Request, response: Response, background_tasks: BackgroundTasks
 ):
@@ -574,10 +573,8 @@ async def telegram_webhook(
         update = TelegramUpdate(**data)
 
         if update.message and update.message.from_user:
-            request.state.telegram_user_id = update.message.from_user.id
             subject = f"telegram:{update.message.from_user.id}"
         elif update.callback_query:
-            request.state.telegram_user_id = update.callback_query.from_user.id
             subject = f"telegram:{update.callback_query.from_user.id}"
         else:
             subject = "telegram:unknown"
@@ -599,7 +596,9 @@ async def telegram_webhook(
                 "failed",
                 "rate_limited",
             )
-            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+            # Acknowledge with 200: a 429 makes Telegram back off and retry the
+            # whole bot's queue, delaying every other user's messages.
+            return JSONResponse(content={"ok": True, "rate_limited": True})
 
         background_tasks.add_task(process_telegram_update, update)
         return JSONResponse(content={"ok": True, "duplicate": False})
@@ -628,7 +627,7 @@ def authenticate_telegram_mini_app(
             detail="Telegram integration is disabled",
         )
     memory = get_memory_manager()
-    remote_address = request.client.host if request.client else "unknown"
+    remote_address = client_ip(request)
     subject_hash = hashlib.sha256(remote_address.encode("utf-8")).hexdigest()[:32]
     if not memory.consume_rate_limit(
         subject_key=f"auth_ip:{subject_hash}",

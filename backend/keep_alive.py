@@ -8,7 +8,8 @@ edge and resets the idle timer the same way user traffic does.
 
 The loop keeps an active deployment warm before the ordinary idle deadline.
 Administrative suspension still has to be reversed in the Render dashboard;
-an external ping cannot override it. See docs/KEEP_ALIVE.md.
+an external ping cannot override it. The scheduled GitHub Actions ping in
+.github/workflows/keepalive.yml wakes a service that has already idled out.
 """
 
 from __future__ import annotations

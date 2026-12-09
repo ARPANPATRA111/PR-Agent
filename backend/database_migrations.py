@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 # This module only executes the fixed Alembic argv declared below.
 import subprocess  # nosec B404
 import sys
-
 
 BACKEND_DIRECTORY = Path(__file__).resolve().parent
 

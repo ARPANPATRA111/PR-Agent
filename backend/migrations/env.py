@@ -9,7 +9,6 @@ from sqlalchemy.sql.sqltypes import JSON
 from config import settings
 from public_models import PublicBase
 
-
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

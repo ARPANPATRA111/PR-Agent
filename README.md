@@ -30,7 +30,7 @@ flowchart LR
     A --> G[Groq transcription and intent]
 ```
 
-Every query and mutation is scoped server-side to the authenticated Telegram owner. Voice audio is not retained after transcription. Natural-language text and voice use a configurable daily allowance; once reached, voice is rejected before transcription. The free staging profile temporarily allows 100 requests per user while acceptance testing is in progress. Deterministic slash commands remain available.
+Every query and mutation is scoped server-side to the authenticated Telegram owner. Voice audio is not retained after transcription. Natural-language text and voice use a configurable daily allowance (30 requests per user on the hosted bot); once reached, voice is rejected before transcription. Common messages such as "chai 40 rs" or "remind me in 10 minutes to stretch" are handled without the AI and do not use the allowance, and slash commands always remain available.
 
 ## Try it
 
@@ -82,11 +82,18 @@ Verified locally on 23 August 2026: 352 backend tests, 13 frontend tests, and 6 
 - Put the primary Groq credential in Render's masked `GROQ_API_KEY` variable.
   Put optional additional credentials in masked `GROQ_API_KEYS` as a
   comma-separated list. Never commit or paste real keys into source control.
-- Free staging uses the API's ten-minute self-ping to stay ahead of Render's
-  ordinary idle window. An API marked `suspend-by-user` must first be resumed
-  in the Render dashboard; an HTTP ping cannot override that state.
-- The free staging AI allowance is temporarily 100 requests per user per day
-  for acceptance testing. Restore `PER_USER_DAILY_AI_LIMIT` to 25 afterward.
+- Production is the free blueprint in `render.free.yaml`, deployed from the
+  `public-v2` branch (`main` is kept in step with it).
+- Keep-alive has two layers. The API pings its own public `/health` every ten
+  minutes to stay ahead of Render's idle window, and
+  `.github/workflows/keepalive.yml` pings production every ten minutes so a
+  service that idled out after a redeploy or crash is woken again. An API
+  marked `suspend-by-user` must first be resumed in the Render dashboard; an
+  HTTP ping cannot override that state.
+- Rate limits key on the real client address from Render's edge headers
+  (`True-Client-IP` / `CF-Connecting-IP`), not the proxy's address. The
+  Telegram webhook is authenticated by its secret token and limited per
+  Telegram account instead of per IP.
 
 ## Run locally
 

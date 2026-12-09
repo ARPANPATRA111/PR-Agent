@@ -1,0 +1,16 @@
+# Tool configuration only; the backend is not packaged.
+
+[tool.black]
+line-length = 88
+target-version = ["py312"]
+# Generated Alembic revisions are historical records and stay as written.
+extend-exclude = '''
+^/(
+    migrations/versions
+  | venv
+  | \.venv
+  | data
+  | test_data
+  | test_backups
+)/
+'''

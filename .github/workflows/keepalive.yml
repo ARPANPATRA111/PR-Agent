@@ -1,0 +1,45 @@
+name: Keep API awake
+
+# Second keep-alive layer. The in-process self-ping (backend/keep_alive.py)
+# keeps the running API awake, but it cannot wake a service that has already
+# idled out after a redeploy or crash. This scheduled ping covers that gap.
+#
+# Scheduled workflows run only from the default branch (main), and GitHub
+# disables them after 60 days without repository activity. A failed ping is
+# reported as a warning, never a red run: a deliberately suspended service is
+# not an incident.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping the production health endpoint
+        env:
+          # Production API from render.free.yaml. Override with the repository
+          # variable KEEP_ALIVE_URL if the service is ever renamed.
+          BASE_URL: ${{ vars.KEEP_ALIVE_URL || 'https://pr-agent-r24-staging-api.onrender.com' }}
+        run: |
+          set -u
+          target="${BASE_URL%/}/health"
+          # A cold start on a free instance takes up to a minute.
+          status="$(curl -sS -o /dev/null -w '%{http_code}' \
+            --max-time 90 --retry 3 --retry-delay 10 --retry-all-errors \
+            "${target}" || echo "000")"
+          if [ "${status}" = "200" ]; then
+            echo "API awake (${status})"
+          else
+            echo "::warning::Keep-alive ping to ${target} returned ${status}"
+          fi
